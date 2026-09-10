@@ -34,7 +34,7 @@ is a dry run that executes nothing.
 | 06 — Implement global identity and account recovery | **READY_FOR_REVIEW** (complete: backend and mobile) | base `d2f5349` / see [handoff](handoffs/06.md) | Not reviewed | Launch identity method **decided 2026-09-09** (email); live email delivery still gated |
 | 07 — Implement memberships, tenant isolation and administrator MFA | **READY_FOR_REVIEW** | base `c07054e` (chunk 06 submitted head, **not yet accepted**) / see [handoff](handoffs/07.md) | Not reviewed | Built on an **unaccepted** chunk 06; Codex's chunk 06 fixes must be carried forward. Secret-at-rest encryption for `user_mfa_credentials.secret` is chunk 26 |
 | 08 — Define the consumer and enterprise design system | NOT_STARTED | — | — | See assignment |
-| 09 — Build supported-market catalog and immutable quotes | NOT_STARTED | — | — | See assignment |
+| 09 — Build supported-market catalog and immutable quotes | **READY_FOR_REVIEW** | base `01e9d93` (chunk 07 tip, **unaccepted**) / see [handoff](handoffs/09.md) | Not reviewed | D2/D3 keep every market unpublishable; nothing is seeded. Chunks 06–07 must be accepted first |
 | 10 — Build the multi-currency ledger and atomic reservations | NOT_STARTED | — | — | See assignment |
 | 11 — Build order orchestration and durable recovery | NOT_STARTED | — | — | See assignment |
 | 12 — Implement payment routing and modernize Paystack | NOT_STARTED | — | — | See assignment |
