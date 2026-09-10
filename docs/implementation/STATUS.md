@@ -40,7 +40,7 @@ is a dry run that executes nothing.
 | 10 — Build the multi-currency ledger and atomic reservations | **READY_FOR_REVIEW** | rebased onto chunk 09 / see [handoff](handoffs/10.md) | Not reviewed | Backfill not run against production-shaped data; no reservation-expiry sweeper pending D5 |
 | 11 — Build order orchestration and durable recovery | **READY_FOR_REVIEW** | rebased onto chunk 10 / see [handoff](handoffs/11.md) | Not reviewed | No worker runner wired; no real SupplierClient — a Telnyx adapter needs D1/V01 |
 | 12 — Implement payment routing and modernize Paystack | **READY_FOR_REVIEW** | rebased onto chunk 11 / see [handoff](handoffs/12.md) | Not reviewed | **D3/D4 OPEN** — `live_enabled` is false and constrained; no live or sandbox Paystack call made |
-| 13 — Implement the selected global payment adapter and wallet checkout | NOT_STARTED | — | — | See assignment |
+| 13 — Implement the selected global payment adapter and wallet checkout | **EXTERNAL_BLOCKED** (provider half); conformance suite and adapter boundary READY_FOR_REVIEW | rebased onto chunk 12 / see [handoff](handoffs/13.md) | Not reviewed | **D4 OPEN — no processor selected.** Sandbox checkout and wallet/device evidence NOT PROVIDED |
 | 14 — Implement refunds, disputes, bank funding and receipts | NOT_STARTED | — | — | See assignment |
 | 15 — Implement the Telnyx eSIM, line and number lifecycle | NOT_STARTED | — | — | See assignment |
 | 16 — Implement actual usage reconciliation and carrier charging | NOT_STARTED | — | — | See assignment |
