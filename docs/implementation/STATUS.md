@@ -36,7 +36,7 @@ is a dry run that executes nothing.
 | 08 — Define the consumer and enterprise design system | NOT_STARTED | — | — | See assignment |
 | 09 — Build supported-market catalog and immutable quotes | **READY_FOR_REVIEW** | base `01e9d93` (chunk 07 tip, **unaccepted**) / see [handoff](handoffs/09.md) | Not reviewed | D2/D3 keep every market unpublishable; nothing is seeded. Chunks 06–07 must be accepted first |
 | 10 — Build the multi-currency ledger and atomic reservations | **READY_FOR_REVIEW** | base `6982196` (chunk 09 tip, **unaccepted**) / see [handoff](handoffs/10.md) | Not reviewed | Backfill not run against production-shaped data; no reservation-expiry sweeper pending D5 |
-| 11 — Build order orchestration and durable recovery | NOT_STARTED | — | — | See assignment |
+| 11 — Build order orchestration and durable recovery | **READY_FOR_REVIEW** | base `1a19878` (chunk 10 tip, **unaccepted**) / see [handoff](handoffs/11.md) | Not reviewed | No worker runner wired; no real SupplierClient — a Telnyx adapter needs D1/V01 |
 | 12 — Implement payment routing and modernize Paystack | NOT_STARTED | — | — | See assignment |
 | 13 — Implement the selected global payment adapter and wallet checkout | NOT_STARTED | — | — | See assignment |
 | 14 — Implement refunds, disputes, bank funding and receipts | NOT_STARTED | — | — | See assignment |
