@@ -650,6 +650,11 @@ class CallChargingService:
         A restarted worker re-registering its renewals finds the existing row
         instead of creating a second one that fires twice.
         """
+        renewal = kind is DeadlineKind.RESERVATION_RENEWAL
+        if renewal and attempt.answered_at is not None:
+            # Anchor every check to the original answer, even after worker lag.
+            stop_at = attempt.answered_at + timedelta(seconds=attempt.max_seconds)
+            due_at = min(due_at, stop_at)
         self._lock(session, f"call-deadline:{attempt.id}:{kind.value}")
         existing = session.exec(
             select(CallDeadline).where(
@@ -661,6 +666,14 @@ class CallChargingService:
             )
         ).first()
         if existing is not None:
+            if (
+                renewal
+                and existing.state is DeadlineState.PENDING
+                and due_at < existing.due_at
+            ):
+                existing.due_at = due_at
+                session.add(existing)
+                session.flush()
             return existing
         deadline = CallDeadline(
             attempt_id=attempt.id,

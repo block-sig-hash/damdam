@@ -216,6 +216,19 @@ class CallLifecycleService:
                     CallLeg.state != LegState.ENDED,
                 )
             ).first()
+            if (
+                attempt.answered_at is not None
+                and self.clock()
+                >= attempt.answered_at + timedelta(seconds=attempt.max_seconds)
+            ):
+                # A delayed webhook can arrive after all funded time has elapsed.
+                attempt.stop_requested_at = self.clock()
+                attempt.end_reason = "time_limit"
+                session.add(attempt)
+                self.hangup(session, attempt, leg)
+                if client is not None:
+                    self.hangup(session, attempt, client)
+                return
             if client is not None:
                 self.bridge(session, attempt, client, leg)
             return
@@ -290,6 +303,19 @@ class CallLifecycleService:
             )
 
         self._advance_attempt(session, attempt, leg, target, event)
+        if (
+            self.charging is not None
+            and target is LegState.ANSWERED
+            and attempt.answered_at is not None
+            and attempt.state not in TERMINAL_ATTEMPT_STATES
+        ):
+            # Persist the cutoff in the same transaction as the answer event.
+            self.charging.schedule(
+                session,
+                attempt,
+                DeadlineKind.RESERVATION_RENEWAL,
+                attempt.answered_at + timedelta(seconds=attempt.max_seconds),
+            )
         return self._dispose(session, record, EventDisposition.APPLIED, None)
 
     # --- resolution and validation ----------------------------------------

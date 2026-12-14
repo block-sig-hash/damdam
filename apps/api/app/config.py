@@ -127,7 +127,7 @@ class Settings(BaseSettings):
     telnyx_api_key: str = ""
     telnyx_connection_id: str = ""
     # The browser uses the credential connection. Server-side dial requests
-    # can target a separate Voice API application.
+    # must target a separate Voice API application.
     telnyx_call_control_application_id: str = ""
     telnyx_public_key: str = ""
     voice_request_timeout_seconds: int = 15
@@ -171,7 +171,7 @@ class Settings(BaseSettings):
     #: window in which a copied client token could spend a grant.
     calling_grant_ttl_seconds: int = 120
     #: The ceiling on any single call, and therefore on any single
-    #: reservation. Below Telnyx's documented 14400s `time_limit_secs` maximum.
+    #: reservation. The adapter also enforces a four-hour ceiling.
     calling_max_call_seconds: int = 3600
     #: Client sessions per device per window. The amendment requires calling
     #: and credential issuance to be rate limited.
@@ -430,7 +430,11 @@ class Settings(BaseSettings):
             name
             for name, value in (
                 ("TELNYX_API_KEY", self.telnyx_api_key),
-                ("TELNYX_CONNECTION_ID", self.telnyx_connection_id),
+                ("TELNYX_CONNECTION_ID", self.telnyx_connection_id.strip()),
+                (
+                    "TELNYX_CALL_CONTROL_APPLICATION_ID",
+                    self.telnyx_call_control_application_id.strip(),
+                ),
                 ("TELNYX_PUBLIC_KEY", self.telnyx_public_key),
                 (
                     "CALLING_CONTAINMENT_EVIDENCE_REFERENCE",
@@ -449,6 +453,12 @@ class Settings(BaseSettings):
                 + ", ".join(missing)
                 + " -- blocker B1 (credential containment and emergency "
                 "bypass) is open and a flag does not close it"
+            )
+        application_id = self.telnyx_call_control_application_id.strip()
+        if application_id == self.telnyx_connection_id.strip():
+            raise ValueError(
+                "TELNYX_CALL_CONTROL_APPLICATION_ID must differ from "
+                "TELNYX_CONNECTION_ID"
             )
         if not self.calling_supported_destination_countries:
             raise ValueError(
