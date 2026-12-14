@@ -680,8 +680,9 @@ jobs:
             .
 
   deploy-staging:
-    name: Deploy develop to staging
+    name: Deploy verified develop to Paris staging
     needs:
+      - changes
       - lint-and-test-api
       - lint-and-test-dashboard
       - lint-and-test-mobile
@@ -690,157 +691,57 @@ jobs:
       always() &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/develop' &&
+      needs.changes.result == 'success' &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: staging
     concurrency:
       group: staging-deploy
       cancel-in-progress: false
-    # This repo's org/repo-level default is a read-only GITHUB_TOKEN
-    # (Settings > Actions > "Read repository contents" default) --
-    # every other job here either doesn't need to write, or (like
-    # `changes`) explicitly opts into a narrow write. This job now
-    # needs contents: write for the "Advance staging branch" step
-    # below, which pushes to refs/heads/staging.
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history, not the default shallow clone. The "Advance staging
-          # branch" step below pushes HEAD to refs/heads/staging as a plain
-          # fast-forward; from a depth-1 clone the runner does not have
-          # staging's commit object, so git cannot demonstrate the update is a
-          # fast-forward and the push is rejected with "remote contains work
-          # that you do not have" -- even when staging is genuinely an ancestor
-          # of the deployed commit. release-promotion.yml already takes
-          # fetch-depth: 0 for the same class of reason.
           fetch-depth: 0
-
-      - name: Validate staging deployment secrets
-        env:
-          STAGING_OCI_HOST: ${{ secrets.STAGING_OCI_HOST }}
-          STAGING_OCI_DEPLOY_USER: ${{ secrets.STAGING_OCI_DEPLOY_USER }}
-          STAGING_OCI_SSH_KEY: ${{ secrets.STAGING_OCI_SSH_KEY }}
-          STAGING_API_BASE_URL: ${{ secrets.STAGING_API_BASE_URL }}
+          ref: ${{ github.sha }}
+      # Push a fast-forward-only deployment request. The VM has a read-only
+      # key and checks that both refs match. No SSH credentials enter Actions.
+      - name: Publish tested revision
+        id: request
+        shell: bash
         run: |
-          missing=""
-          for name in STAGING_OCI_HOST STAGING_OCI_DEPLOY_USER STAGING_OCI_SSH_KEY STAGING_API_BASE_URL; do
-            if [ -z "$(printenv "$name")" ]; then
-              missing="$missing $name"
-            fi
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::Staging deploy is configured but cannot run. Add these secrets to the staging GitHub Environment:$missing"
-            exit 1
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$(git ls-remote origin refs/heads/develop | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "Superseded by a newer push to develop."
+            exit 0
           fi
+          git push origin "$GITHUB_SHA:refs/heads/deploy/paris-verified"
+          echo "pending=true" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy API stack to staging
-        id: staging-deploy
-        continue-on-error: true
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.STAGING_OCI_HOST }}
-          username: ${{ secrets.STAGING_OCI_DEPLOY_USER }}
-          key: ${{ secrets.STAGING_OCI_SSH_KEY }}
-          script: |
-            set -eu
-            cd /opt/damdam
-            # Deploy the commit that passed this workflow's checks. `develop`
-            # can advance while the test/build jobs are running; resolving
-            # origin/develop here could otherwise deploy an untested newer
-            # commit while the final step records this run's older HEAD on the
-            # staging branch.
-            target_commit="${{ github.sha }}"
-            git fetch origin "$target_commit"
-            previous_commit=$(git rev-parse HEAD)
-            git cat-file -e "$target_commit^{commit}"
-            mkdir -p .deploy
-            rm -f .deploy/staging_previous_commit
-            current_container=$(docker ps -q \
-              --filter label=com.docker.compose.project=damdam \
-              --filter label=com.docker.compose.service=api | head -n 1)
-            current_postgres_container=$(docker ps -q \
-              --filter label=com.docker.compose.project=damdam \
-              --filter label=com.docker.compose.service=postgres | head -n 1)
-            if [ -n "$current_container" ] && [ -n "$current_postgres_container" ]; then
-              current_image=$(docker inspect --format '{{.Image}}' "$current_container")
-              current_postgres_image=$(docker inspect --format '{{.Image}}' "$current_postgres_container")
-              docker tag "$current_image" "damdam-api:$previous_commit"
-              docker tag "$current_postgres_image" "damdam-postgres-walg:$previous_commit"
-              printf '%s\n' "$previous_commit" > .deploy/staging_previous_commit
-            else
-              echo "No complete prior API/Postgres release exists; this is a staging bootstrap with no automatic rollback target."
-            fi
-            git checkout --detach "$target_commit"
-            DAMDAM_ENV_FILE=.env.staging \
-              DAMDAM_API_IMAGE="damdam-api:$target_commit" \
-              DAMDAM_POSTGRES_IMAGE="damdam-postgres-walg:$target_commit" \
-              docker compose --env-file .env.staging build api postgres
-            DAMDAM_ENV_FILE=.env.staging \
-              DAMDAM_API_IMAGE="damdam-api:$target_commit" \
-              DAMDAM_POSTGRES_IMAGE="damdam-postgres-walg:$target_commit" \
-              docker compose --env-file .env.staging up -d --remove-orphans
-            DAMDAM_ENV_FILE=.env.staging \
-              DAMDAM_API_IMAGE="damdam-api:$target_commit" \
-              DAMDAM_POSTGRES_IMAGE="damdam-postgres-walg:$target_commit" \
-              docker compose --env-file .env.staging exec -T api alembic upgrade head
-
-      - name: Check staging readiness
-        id: staging-health
-        if: steps.staging-deploy.outcome == 'success'
-        continue-on-error: true
-        env:
-          STAGING_API_BASE_URL: ${{ secrets.STAGING_API_BASE_URL }}
+      - name: Wait for Paris health checks and advance staging
+        if: steps.request.outputs.pending == 'true'
+        shell: bash
         run: |
-          curl --fail --silent --show-error \
-            --connect-timeout 5 --max-time 10 \
-            --retry 12 --retry-delay 5 --retry-all-errors \
-            "${STAGING_API_BASE_URL%/}/health"
-
-      # docs/infrastructure.md §11.14: the `staging` branch is meant to
-      # always reflect exactly what's actually running (and confirmed
-      # healthy) on the staging environment, not just wherever `develop`
-      # happens to be -- that's what makes a later `staging`->`main`
-      # promotion PR meaningful (you're promoting what was validated,
-      # not an arbitrary later commit that was never deployed here). A
-      # plain (non-force) push, so it only ever fast-forwards; if it
-      # can't fast-forward, something has directly modified `staging`
-      # out of band and that needs human eyes, not a silent overwrite.
-      - name: Advance staging branch to deployed commit
-        if: steps.staging-health.outcome == 'success'
-        run: git push origin HEAD:refs/heads/staging
-
-      - name: Roll back failed staging release
-        if: steps.staging-deploy.outcome == 'failure' || steps.staging-health.outcome == 'failure'
-        continue-on-error: true
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.STAGING_OCI_HOST }}
-          username: ${{ secrets.STAGING_OCI_DEPLOY_USER }}
-          key: ${{ secrets.STAGING_OCI_SSH_KEY }}
-          script: |
-            set -eu
-            cd /opt/damdam
-            if [ ! -s .deploy/staging_previous_commit ]; then
-              echo "No previous staging release exists; this was the bootstrap deploy and cannot be rolled back automatically."
+          set -euo pipefail
+          deadline=$((SECONDS + 1500))
+          while (( SECONDS < deadline )); do
+            if [[ "$(git ls-remote origin refs/heads/develop | cut -f1)" != "$GITHUB_SHA" ]]; then
+              echo "A newer release superseded this deployment."
               exit 0
             fi
-            previous_commit=$(cat .deploy/staging_previous_commit)
-            docker image inspect "damdam-api:$previous_commit" >/dev/null
-            docker image inspect "damdam-postgres-walg:$previous_commit" >/dev/null
-            git checkout --detach "$previous_commit"
-            DAMDAM_ENV_FILE=.env.staging \
-              DAMDAM_API_IMAGE="damdam-api:$previous_commit" \
-              DAMDAM_POSTGRES_IMAGE="damdam-postgres-walg:$previous_commit" \
-              docker compose --env-file .env.staging up -d --no-build --remove-orphans
-
-      - name: Fail unsuccessful staging deployment
-        if: >-
-          always() &&
-          (steps.staging-deploy.outcome == 'failure' ||
-          steps.staging-health.outcome == 'failure')
-        run: |
-          echo "::error::Staging deployment failed. The previous release was restored when one existed; inspect the deploy logs."
+            if curl -fsS --connect-timeout 5 --max-time 12 -A DamDam-Uptime/1.0 \
+              -D "$RUNNER_TEMP/headers" -o "$RUNNER_TEMP/health.json" \
+              https://api.damdam.tel/health/live &&
+              jq -e '.status == "alive"' "$RUNNER_TEMP/health.json" >/dev/null &&
+              tr -d '\r' < "$RUNNER_TEMP/headers" | grep -Eiq "^x-damdam-revision: $GITHUB_SHA$"; then
+              git push origin "$GITHUB_SHA:refs/heads/staging"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::Paris did not confirm the tested revision. Check the VM's damdam-release journal and rollback status."
           exit 1
