@@ -86,7 +86,21 @@ const LIVE_PHASES: readonly CallPhase[] = [
   "answered",
 ];
 
-const LIVE_SERVER_STATES = new Set(["authorized", "dialing", "ringing", "answered"]);
+const LIVE_SERVER_STATES = new Set([
+  "authorized", "accepted", "dialing", "ringing", "answered", "unknown",
+]);
+
+type PendingCall = {
+  destination: string;
+  idempotencyKey: string;
+  requestedSeconds?: number;
+  maximum?: string;
+};
+
+// A replay may serialize the same decimal with more trailing zeroes.
+function decimalKey(value: string) {
+  return value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
+}
 
 /**
  * Turn a failure into something the person can act on.
@@ -119,7 +133,7 @@ export class BrowserCallSession {
   private disposed = false;
   private unsubscribe: (() => void) | null = null;
   private inFlight: Promise<void> | null = null;
-  private pending: { destination: string; idempotencyKey: string } | null = null;
+  private pending: PendingCall | null = null;
   private state: CallSnapshot;
 
   constructor(options: BrowserCallSessionOptions) {
@@ -175,7 +189,7 @@ export class BrowserCallSession {
     }
   }
 
-  async place(destination: string): Promise<void> {
+  async place(destination: string, requestedSeconds?: number, maximum?: string): Promise<void> {
     if (this.disposed) {
       return;
     }
@@ -183,7 +197,7 @@ export class BrowserCallSession {
       await this.inFlight;
       return;
     }
-    if (LIVE_PHASES.includes(this.state.phase)) {
+    if (LIVE_PHASES.includes(this.state.phase) || this.state.attemptId) {
       return;
     }
     if (!this.options.adapter.available) {
@@ -192,9 +206,11 @@ export class BrowserCallSession {
       this.fail("calling_unavailable");
       return;
     }
-    const reusePending = this.pending?.destination === destination;
+    const reusePending =
+      this.pending?.destination === destination &&
+      this.pending.requestedSeconds === requestedSeconds;
     this.pending = {
-      destination,
+      destination, requestedSeconds, maximum,
       idempotencyKey: reusePending
         ? this.pending!.idempotencyKey
         : newIdempotencyKey(),
@@ -217,7 +233,7 @@ export class BrowserCallSession {
       return;
     }
     if (!this.pending) return;
-    await this.place(this.pending.destination);
+    await this.place(this.pending.destination, this.pending.requestedSeconds, this.pending.maximum);
   }
 
   async hangup(reason = "stopped"): Promise<void> {
@@ -228,12 +244,14 @@ export class BrowserCallSession {
     } catch {
       // An adapter that cannot hang up is exactly when the server must be told.
     }
-    if (attemptId) {
-      await this.stopOnServer(attemptId, reason);
+    if (attemptId && !(await this.stopOnServer(attemptId, reason))) {
+      if (!this.disposed && this.state.attemptId === attemptId) this.fail("stop_pending");
+      return;
     }
+    if (this.disposed || this.state.attemptId !== attemptId) return;
     this.pending = null;
     rememberActiveCall(this.options.userId, null);
-    this.update({ phase: "ended", endReason: reason });
+    this.update({ phase: "ended", endReason: reason, attemptId: null });
   }
 
   /**
@@ -306,9 +324,10 @@ export class BrowserCallSession {
 
   private async run(
     generation: number,
-    pending: { destination: string; idempotencyKey: string },
+    pending: PendingCall,
   ): Promise<void> {
     this.update({
+      ...idleSnapshot(),
       phase: "preparing",
       failureCode: null,
       endReason: null,
@@ -334,8 +353,17 @@ export class BrowserCallSession {
     }
 
     let attempt: AttemptView;
+    let provider: Awaited<ReturnType<typeof issueClientSession>>;
     try {
+      // Authorization binds to the credential already active for this device.
+      provider = await issueClientSession(
+        this.options.deviceId,
+        "browser",
+        this.options.accessToken,
+      );
+      if (this.stale(generation)) return;
       attempt = await authorizeCall({
+        requestedSeconds: pending.requestedSeconds,
         destination: pending.destination,
         idempotencyKey: pending.idempotencyKey,
         currency: this.options.currency,
@@ -370,14 +398,14 @@ export class BrowserCallSession {
     });
 
     try {
-      const provider = await issueClientSession(
-        this.options.deviceId,
-        "browser",
-        this.options.accessToken,
-      );
-      if (this.stale(generation)) {
-        await this.stopOnServer(attempt.attempt_id, "client_disposed");
-        return;
+      // A different ceiling needs a fresh preview and user action.
+      if (
+        attempt.destination_e164 !== pending.destination ||
+        attempt.currency !== this.options.currency ||
+        (pending.requestedSeconds !== undefined && attempt.max_seconds !== pending.requestedSeconds) ||
+        (pending.maximum !== undefined && decimalKey(attempt.max_charge_amount) !== decimalKey(pending.maximum))
+      ) {
+        throw new CallAdapterError("quote_changed");
       }
       await this.options.adapter.connect({
         token: provider.token,
@@ -397,6 +425,13 @@ export class BrowserCallSession {
         await this.stopOnServer(attempt.attempt_id, "client_disposed");
         return;
       }
+      if (
+        instruction.attempt_id !== attempt.attempt_id ||
+        instruction.destination_e164 !== attempt.destination_e164 ||
+        instruction.max_seconds !== attempt.max_seconds
+      ) {
+        throw new CallAdapterError("quote_changed");
+      }
       await this.options.adapter.dial({
         attemptId: instruction.attempt_id,
         destinationE164: instruction.destination_e164,
@@ -409,14 +444,21 @@ export class BrowserCallSession {
     } catch (error) {
       if (this.stale(generation)) return;
       const code = failureCodeFor(error);
-      await this.stopOnServer(attempt.attempt_id, code);
-      rememberActiveCall(this.options.userId, null);
+      // A failed start can still leave a registered media client.
+      const [stopped] = await Promise.all([
+        this.stopOnServer(attempt.attempt_id, code),
+        this.options.adapter.disconnect().catch(() => undefined),
+      ]);
       if (this.stale(generation)) return;
-      this.pending = {
-        destination: pending.destination,
-        idempotencyKey: newIdempotencyKey(),
+      if (!stopped) {
+        this.fail("stop_pending");
+        return;
+      }
+      rememberActiveCall(this.options.userId, null);
+      this.pending = code === "quote_changed" ? null : {
+        ...pending, idempotencyKey: newIdempotencyKey(),
       };
-      this.fail(code);
+      this.update({ attemptId: null, phase: "failed", failureCode: code });
     }
   }
 
@@ -439,7 +481,7 @@ export class BrowserCallSession {
     });
   }
 
-  private async stopOnServer(attemptId: string, reason: string): Promise<void> {
+  private async stopOnServer(attemptId: string, reason: string): Promise<boolean> {
     try {
       const attempt = await stopCall(
         attemptId,
@@ -449,8 +491,11 @@ export class BrowserCallSession {
       if (this.state.attemptId === attemptId) {
         this.update({ endReason: attempt.end_reason, charge: attempt.charge });
       }
+      return attempt.attempt_id === attemptId &&
+        ["cancelled", "expired", "completed", "failed", "ended"].includes(attempt.state);
     } catch {
-      // V03's cutoff and expiry still release the hold. This is courtesy.
+      // A lost response leaves the original attempt eligible for reconciliation.
+      return false;
     }
   }
 
@@ -473,7 +518,7 @@ export class BrowserCallSession {
         if (this.state.attemptId) {
           this.finishFromAdapter(this.state.attemptId, event).catch(() => undefined);
         } else {
-          this.update({ phase: "ended", endReason: event.reason });
+          this.update({ phase: "ended", endReason: event.reason, attemptId: null });
         }
         return;
       case "failed":
@@ -494,22 +539,28 @@ export class BrowserCallSession {
     attemptId: string,
     event: Extract<CallAdapterEvent, { kind: "ended" | "failed" }>,
   ): Promise<void> {
-    await this.stopOnServer(attemptId, event.reason);
+    const stopped = await this.stopOnServer(attemptId, event.reason);
     if (this.disposed || this.state.attemptId !== attemptId) {
+      return;
+    }
+    if (!stopped) {
+      this.fail("stop_pending");
       return;
     }
     rememberActiveCall(this.options.userId, null);
     if (event.kind === "ended") {
-      this.update({ phase: "ended", endReason: event.reason });
+      this.update({ phase: "ended", endReason: event.reason, attemptId: null });
       return;
     }
     if (this.state.destinationE164) {
       this.pending = {
         destination: this.state.destinationE164,
+        requestedSeconds: this.state.maxSeconds ?? undefined,
+        maximum: this.state.maxChargeAmount ?? undefined,
         idempotencyKey: newIdempotencyKey(),
       };
     }
-    this.fail(event.reason);
+    this.update({ attemptId: null, phase: "failed", failureCode: event.reason });
   }
 
   private stale(generation: number): boolean {

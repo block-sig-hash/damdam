@@ -25,6 +25,10 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/v1";
 
 export type AttemptState =
+  | "accepted"
+  | "cancelled"
+  | "unknown"
+  | "completed"
   | "authorized"
   | "dialing"
   | "ringing"
@@ -174,6 +178,7 @@ async function callingRequest<T>(
 }
 
 export async function getEligibility(params: {
+  requestedSeconds?: number;
   destination: string;
   currency: string;
 }): Promise<EligibilityView> {
@@ -181,6 +186,9 @@ export async function getEligibility(params: {
     destination: params.destination,
     currency: params.currency,
   });
+  if (params.requestedSeconds !== undefined) {
+    query.set("requested_seconds", String(params.requestedSeconds));
+  }
   return callingRequest<EligibilityView>(`/calls/eligibility?${query.toString()}`);
 }
 
@@ -204,6 +212,7 @@ export async function revokeClientSession(deviceId: string): Promise<void> {
 }
 
 export async function authorizeCall(params: {
+  requestedSeconds?: number;
   destination: string;
   idempotencyKey: string;
   currency: string;
@@ -223,7 +232,7 @@ export async function authorizeCall(params: {
       // that is not this one.
       organization_id: null,
       device_id: params.deviceId,
-      requested_seconds: null,
+      requested_seconds: params.requestedSeconds ?? null,
     },
   });
 }

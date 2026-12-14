@@ -1,4 +1,47 @@
 {
+  "website": {
+    "title": "DamDam | Appels internationaux depuis votre navigateur",
+    "description": "Découvrez DamDam pour appeler des fixes et des mobiles à l’étranger depuis votre navigateur. Demandez un accès anticipé pour vous ou votre équipe.",
+    "how": "Fonctionnement",
+    "teams": "Équipes",
+    "faq": "FAQ",
+    "contact": "Nous contacter",
+    "status": "Bientôt disponible",
+    "heading": "Appelez à l’étranger",
+    "highlight": "depuis votre navigateur.",
+    "introduction": "Joignez des fixes et des mobiles par Internet. Votre interlocuteur n’a qu’à décrocher son téléphone.",
+    "access": "Demander un accès anticipé",
+    "accessSubject": "Accès anticipé à DamDam",
+    "accessMessage": "J’aimerais essayer DamDam dès son lancement. J’appelle généralement depuis … vers …",
+    "callPreview": "Aperçu de l’appel",
+    "noCall": "Aucun appel n’a été passé. Les appels ne sont pas encore disponibles. Demandez un accès anticipé.",
+    "dial": "Clavier",
+    "preview": "Aperçu",
+    "clear": "Effacer",
+    "delete": "Supprimer le dernier chiffre",
+    "hint": "Essayez le clavier. Les appels ne sont pas encore disponibles.",
+    "stepsTitle": "Comment appeler avec DamDam",
+    "step1": "Ouvrez DamDam",
+    "body1": "Connectez votre ordinateur à Internet, ouvrez une session et autorisez l’accès au micro au moment d’appeler.",
+    "step2": "Consultez le tarif",
+    "body2": "Saisissez l’indicatif du pays et le numéro. Vous verrez si la destination est disponible et le tarif à la minute.",
+    "step3": "Passez votre appel",
+    "body3": "Utilisez votre crédit prépayé. Votre interlocuteur pourra répondre sur son téléphone habituel, sans application ni connexion Internet.",
+    "businessTitle": "Un budget d’appels pour toute l’équipe.",
+    "businessText": "Si un voyageur manque sa correspondance, vos agents doivent parfois joindre une compagnie aérienne et un hôtel dans deux pays différents. Nous préparons un solde partagé avec des plafonds de dépenses et des rapports d’utilisation par équipe.",
+    "pilot": "Demander un essai en équipe",
+    "pilotSubject": "Essai de DamDam en équipe",
+    "pilotMessage": "Je souhaite discuter d’un essai de DamDam. Dans notre équipe, … personnes appellent depuis … vers …",
+    "question1": "Puis-je appeler dès aujourd’hui ?",
+    "answer1": "Les appels depuis un navigateur sont en phase de test. Essayez le clavier sans transmettre de numéro ni activer le micro. Contactez-nous par e-mail pour demander un accès anticipé.",
+    "question2": "Quels pays pourrai-je appeler ?",
+    "answer2": "Nous publierons les destinations et les tarifs dès leur confirmation. Dans votre demande d’accès, précisez le pays de départ et les pays que vous souhaitez joindre.",
+    "question3": "Faut-il une eSIM ?",
+    "answer3": "Les appels depuis votre navigateur utiliseront votre connexion Internet habituelle. Vous n’aurez pas besoin d’une eSIM DamDam.",
+    "question4": "Pourrai-je recevoir des appels ?",
+    "answer4": "La première version permettra uniquement de passer des appels. Pour les urgences, utilisez votre service téléphonique habituel.",
+    "faqTitle": "Questions fréquentes"
+  },
   "common": {
     "language": {
       "label": "Langue",
@@ -30,6 +73,8 @@
     "signIn": "Se connecter",
     "signInIntro": "Utilisez votre compte opérateur approuvé.",
     "email": "Adresse e-mail",
+    "showPassword": "Afficher le mot de passe",
+    "hidePassword": "Masquer le mot de passe",
     "password": "Mot de passe",
     "signingIn": "Connexion…",
     "signInFailed": "Échec de la connexion.",
@@ -458,12 +503,12 @@
   },
   "calling": {
     "title": "Appels",
-    "subtitle": "Appelez n'importe quel numéro international depuis votre navigateur. Aucune eSIM requise.",
+    "subtitle": "Appeler depuis le navigateur",
     "signIn": {
       "heading": "Connectez-vous pour appeler",
       "intro": "Les appels utilisent votre compte DamDam personnel. Une connexion opérateur ou personnel interne n'ouvre pas cette page.",
       "emailLabel": "Adresse e-mail",
-      "send": "Envoyez-moi un lien de connexion",
+      "send": "Recevoir un code par e-mail",
       "sent": "Nous avons envoyé un code de connexion à cette adresse si un compte existe.",
       "codeLabel": "Code de connexion",
       "confirm": "Se connecter",
@@ -471,8 +516,8 @@
       "signOut": "Se déconnecter"
     },
     "personal": {
-      "heading": "Ceci est votre compte personnel",
-      "body": "Les appels passés ici sont facturés sur votre propre solde DamDam. Ils ne sont visibles par aucune organisation, et aucune organisation ne les paie."
+      "heading": "Solde personnel",
+      "body": "Vous seul voyez ces appels. Leur coût est déduit de votre solde DamDam."
     },
     "destination": {
       "label": "Numéro à appeler",
@@ -480,18 +525,22 @@
       "clear": "Effacer le dernier chiffre"
     },
     "preview": {
+      "limit": "Durée maximale de l’appel",
+      "minutes": "{minutes} min",
       "heading": "Avant d'appeler",
       "rate": "{amount} {currency} par minute",
-      "maximum": "Jusqu'à {amount} {currency} pour {minutes} minutes",
+      "maximum": "Jusqu'à {amount} {currency} pour {minutes} min",
       "identity": "Ils verront {number}",
       "identityUnknown": "Nous ne pouvons pas confirmer le numéro qu'ils verront",
       "available": "{amount} {currency} disponibles",
       "pricing": "Calcul du tarif…",
       "unavailable": "Aucun tarif pour cette destination",
       "routeDisabled": "Les appels par navigateur sont désactivés pour le moment. Rien n'a été débité.",
-      "notFundable": "Solde DamDam insuffisant pour cet appel."
+      "notFundable": "Solde insuffisant. Essayez une durée plus courte."
     },
     "action": {
+      "confirmCall": "Confirmer l’appel",
+      "cancelCall": "Annuler",
       "call": "Appeler",
       "hangUp": "Raccrocher",
       "mute": "Couper le micro",
@@ -518,6 +567,8 @@
       "leaving": "Fermer cet onglet nous demande de terminer l'appel, mais l'appel est terminé par nos serveurs dans tous les cas."
     },
     "failure": {
+      "stop_pending": "Nous attendons la confirmation de fin d’appel. Réessayez pour vérifier son état avant de rappeler.",
+      "quote_changed": "Le tarif ou la durée a changé. Vérifiez le nouveau montant maximum avant d’appeler.",
       "calling_unavailable": "Les appels par navigateur ne sont pas encore disponibles dans cette version.",
       "sdk_unavailable": "Les appels par navigateur ne sont pas encore disponibles dans cette version.",
       "browser_unsupported": "Ce navigateur ne peut pas passer d'appels. Essayez une version récente de Chrome, Edge, Firefox ou Safari via une connexion sécurisée.",
@@ -527,7 +578,7 @@
       "session_expired": "Votre session a expiré. Reconnectez-vous pour appeler.",
       "offline": "Vous semblez hors ligne. Rien n'a été débité.",
       "not_permitted": "Ce compte ne peut pas passer d'appels.",
-      "insufficient_funds": "Solde DamDam insuffisant pour cet appel.",
+      "insufficient_funds": "Solde insuffisant. Essayez une durée plus courte.",
       "insufficient_available_balance": "Solde disponible insuffisant — une partie est retenue pour un autre appel.",
       "calling_route_disabled": "Les appels par navigateur sont désactivés pour le moment. Rien n'a été débité.",
       "attempt_expired": "Cet appel n'a pas été lancé à temps. Rien n'a été débité.",

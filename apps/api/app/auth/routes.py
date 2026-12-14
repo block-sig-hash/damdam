@@ -29,6 +29,7 @@ from app.auth.schemas import (
 from app.auth.tokens import InvalidRefreshTokenError
 from app.i18n import translate
 from app.identity.models import IdentifierKind
+from app.identity.resend import IdentityDeliveryError
 from app.identity.schemas import (
     EmailIdentifierRequest,
     IdentityMessageResponse,
@@ -283,9 +284,17 @@ def request_email_recovery(
     payload: EmailIdentifierRequest, request: Request
 ) -> IdentityMessageResponse:
     with request.app.state.session_factory() as session:
-        _identity(request).request_recovery(
-            session, IdentifierKind.EMAIL, payload.email, payload.locale
-        )
+        try:
+            _identity(request).request_recovery(
+                session, IdentifierKind.EMAIL, payload.email, payload.locale
+            )
+        except IdentityDeliveryError:
+            # An unknown address never triggers a send. A delivery error must
+            # give the same reply and roll back the unsent recovery token.
+            session.rollback()
+            return IdentityMessageResponse(
+                message=translate("identity_sent", payload.locale)
+            )
         session.commit()
     return IdentityMessageResponse(message=translate("identity_sent", payload.locale))
 

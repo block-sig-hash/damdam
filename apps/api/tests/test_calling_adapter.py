@@ -16,6 +16,7 @@ transport; blockers B1-B5 remain open and no account call has been made.
 import base64
 import json
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -186,6 +187,49 @@ class TestClientStateIsTolerant:
         # A correlation hint with no integrity of its own. A corrupt one is a
         # missed hint, not an error, and it never authorizes anything.
         assert _decode_client_state(value) == {}
+
+
+@pytest.mark.parametrize("application_id", ["", "voice-app-1"])
+def test_browser_credentials_and_server_dial_use_their_own_connections(
+    settings, application_id
+):
+    settings = settings.model_copy(
+        update={"telnyx_call_control_application_id": application_id}
+    )
+    requests = {}
+
+    def transport(method, url, **kwargs):
+        request = httpx.Request(method, url)
+        if url.endswith("/token"):
+            return httpx.Response(200, text="test-token", request=request)
+        requests[request.url.path] = kwargs["json"]["connection_id"]
+        if url.endswith("/telephony_credentials"):
+            data = {
+                "id": "device-1",
+                "sip_username": "device-user",
+                "expires_at": "2026-09-13T12:00:00Z",
+            }
+        else:
+            data = {"call_control_id": "ctrl-9"}
+        return httpx.Response(200, json={"data": data}, request=request)
+
+    adapter = TelnyxCallingAdapter(settings, clock=Clock(), transport=transport)
+    session = adapter.issue_client_session(
+        operation_reference=uuid4(), device_label="web"
+    )
+    adapter.create_destination_leg(
+        operation_reference=uuid4(),
+        destination="+2348031234567",
+        identity="+2347000000001",
+        time_limit_seconds=60,
+        correlation="abc",
+    )
+
+    assert session.provider_connection_id == "conn-1"
+    assert requests == {
+        "/v2/telephony_credentials": "conn-1",
+        "/v2/calls": application_id or "conn-1",
+    }
 
 
 class TestOutcomeClassification:

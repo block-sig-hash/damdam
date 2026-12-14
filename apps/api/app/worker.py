@@ -12,6 +12,7 @@ from app.auth.models import User, utc_now
 from app.calling.charging import CallChargingService, EnforcementDecision
 from app.calling.contract import LegState
 from app.calling.lifecycle import CallLifecycleService
+from app.calling.margin import MarginGuard
 from app.calling.models import (
     TERMINAL_ATTEMPT_STATES,
     AttemptState,
@@ -399,6 +400,9 @@ def resolve_due_deadlines() -> int:
             country.upper()
             for country in settings.calling_supported_destination_countries
         ),
+        margin_guard=MarginGuard.for_environment(
+            settings.calling_reviewed_costs_file, settings.app_env
+        ),
         grant_ttl_seconds=settings.calling_grant_ttl_seconds,
         max_call_seconds=settings.calling_max_call_seconds,
         route_enabled=settings.calling_live_routes_enabled,
@@ -432,6 +436,11 @@ def resolve_due_deadlines() -> int:
                         )
                         recovery.commit()
                 logging.exception("calling deadline %s failed", deadline_id)
+    # Unused grants have no provider leg, hence no renewal deadline.
+    # Process them separately so they never displace in-call enforcement.
+    with factory() as session:
+        handled += authorization.expire_unused(session)
+        session.commit()
     return handled
 
 
@@ -442,7 +451,12 @@ def _resolve_deadline(
     deadline: CallDeadline,
 ) -> None:
     """What each kind of deadline means when it comes due."""
-    attempt = session.get(CallAttempt, deadline.attempt_id)
+    attempt = session.exec(
+        select(CallAttempt)
+        .where(CallAttempt.id == deadline.attempt_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
     if attempt is None:  # pragma: no cover - FK guarantees this
         charging.abandon(session, deadline, "the attempt no longer exists")
         return
@@ -459,9 +473,10 @@ def _resolve_deadline(
                 + timedelta(seconds=charging.renewal_interval_seconds),
             )
             return
-        attempt.stop_requested_at = attempt.stop_requested_at or charging.clock()
-        attempt.end_reason = outcome.reason
-        session.add(attempt)
+        if attempt.state not in TERMINAL_ATTEMPT_STATES:
+            attempt.stop_requested_at = attempt.stop_requested_at or charging.clock()
+            attempt.end_reason = attempt.end_reason or outcome.reason
+            session.add(attempt)
         live_legs = session.exec(
             select(CallLeg).where(
                 CallLeg.attempt_id == attempt.id,

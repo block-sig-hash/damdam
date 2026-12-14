@@ -431,3 +431,93 @@ describe("in-call controls follow the adapter", () => {
     expect(session.snapshot().muted).toBe(true);
   });
 });
+
+it("disconnects the registered browser when the start instruction fails", async () => {
+  const {adapter, session} = build();
+  const disconnect = vi.spyOn(adapter, "disconnect");
+  startCall.mockRejectedValueOnce(new Error("unavailable"));
+  await session.place("+441632960011");
+  expect(stopCall).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+it("binds the browser device before reserving and keeps the chosen cap on retry", async () => {
+  const {session} = build();
+  authorizeCall.mockRejectedValueOnce(new CallingApiError("network_error","offline",0));
+  await session.place("+441632960011", 600);
+  await session.retry();
+  expect(issueClientSession.mock.invocationCallOrder[0]).toBeLessThan(
+    authorizeCall.mock.invocationCallOrder[0],
+  );
+  expect(authorizeCall.mock.calls.map(([p]) => p.requestedSeconds)).toEqual([600,600]);
+  expect(authorizeCall.mock.calls[0][0].idempotencyKey).toBe(authorizeCall.mock.calls[1][0].idempotencyKey);
+});
+
+it("reserves nothing if the device session fails", async () => {
+  const {session} = build();
+  issueClientSession.mockRejectedValueOnce(new Error("session unavailable"));
+  await session.place("+441632960011");
+  expect(authorizeCall).not.toHaveBeenCalled();
+  expect(session.snapshot().phase).toBe("failed");
+});
+
+it("stops a changed price before connecting or dialing", async () => {
+  const {session,adapter} = build();
+  const connect = vi.spyOn(adapter, "connect");
+  await session.place("+441632960011", 600, "1199.99");
+  expect(connect).not.toHaveBeenCalled();
+  expect(stopCall).toHaveBeenCalledOnce();
+  expect(session.snapshot().failureCode).toBe("quote_changed");
+});
+
+it.each(["accepted","unknown"])("keeps %s calls recoverable after reload",async (state)=>{
+  const {session} = build();
+  rememberActiveCall("user-1","attempt-1");
+  getCall.mockResolvedValueOnce({...ATTEMPT,state});
+  await session.reconcile();
+  await session.place("+441632960011");
+  expect(authorizeCall).not.toHaveBeenCalled();
+  expect(readActiveCall("user-1")).toBe("attempt-1");
+});
+
+it("clears a stopped attempt so the next price check can enable a new call", async () => {
+  const {session} = build();
+  await session.place("+441632960011");
+  await session.hangup();
+  expect(session.snapshot().attemptId).toBeNull();
+});
+
+it.each(["lost", "answered"])("keeps the call recoverable if stop is %s", async (state) => {
+  const { session } = build();
+  await session.place("+441632960011");
+  if (state === "lost") {
+    stopCall.mockRejectedValueOnce(new Error("offline"));
+  } else {
+    stopCall.mockResolvedValueOnce({ ...ATTEMPT, state });
+  }
+  await session.hangup();
+  expect(readActiveCall("user-1")).toBe("attempt-1");
+  expect(session.snapshot().failureCode).toBe("stop_pending");
+  await session.place("+441632960011");
+  expect(authorizeCall).toHaveBeenCalledOnce();
+  getCall.mockResolvedValueOnce({ ...ATTEMPT, state: "completed" });
+  await session.retry();
+  expect(session.snapshot().attemptId).toBeNull();
+  expect(readActiveCall("user-1")).toBeNull();
+});
+
+it("rejects a start instruction that exceeds the reserved duration", async () => {
+  const { session, adapter } = build();
+  const dial = vi.spyOn(adapter, "dial");
+  startCall.mockResolvedValueOnce({
+    attempt_id: ATTEMPT.attempt_id,
+    destination_e164: ATTEMPT.destination_e164,
+    correlation: ATTEMPT.attempt_id,
+    max_seconds: 601,
+    expires_at: ATTEMPT.expires_at,
+  });
+  await session.place(ATTEMPT.destination_e164, 600, "1200.000000");
+  expect(startCall).toHaveBeenCalledOnce();
+  expect(dial).not.toHaveBeenCalled();
+  expect(stopCall).toHaveBeenCalledOnce();
+});

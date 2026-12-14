@@ -3899,3 +3899,25 @@ resolution workflow.
 view. What it returns is trailing digits only, and **§6.51's sealed activation
 material is not readable from this surface at all** — not masked, not joined,
 absent from every response shape.
+
+## 6.61 Amendment — Public preview (isolated from product data)
+
+The public Worker records email, personal/team interest, language, UTC request
+time and notice version in damdam-waitlist (EU D1). Email is unique ignoring
+case. Repeats do not overwrite earlier details. Requests expire after 180 days.
+Remove a request by confirmed email address upon withdrawal. Never import as
+authenticated accounts.
+
+A separate EU D1 database, damdam-site-stats, holds only aggregate counters
+by UTC day, language and event category. No visitor identifier or contact data.
+Daily cleanup keeps 90 days of counts. Neither database has public read routes.
+The product PostgreSQL schema is unchanged.
+
+## 6.62 Amendment — Public preview campaign counts
+
+In the EU D1 database `damdam-site-stats`, `campaign_counts` stores a
+total for each composite key (UTC day, locale, source, medium, campaign).
+Each accepted tagged page view increments that total. The daily job keeps
+90 UTC days including today, matching `site_counts`. Categories come
+from the fixed lists in the Worker. No raw query, identifier or reference
+to the waitlist is stored. The product PostgreSQL schema is unchanged.

@@ -6,6 +6,8 @@ redis==6.2.0
 celery==5.5.3
 httpx==0.28.1
 PyJWT==2.10.1
+# Decimal schemas in docs/api-spec.yaml are generated with this version.
+pydantic==2.13.5
 pydantic-settings==2.10.1
 alembic==1.16.4
 PyYAML==6.0.3

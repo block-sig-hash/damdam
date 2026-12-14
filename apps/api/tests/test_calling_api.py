@@ -581,3 +581,122 @@ class TestConfiguration:
                 calling_outbound_identity_e164="+2347000000001",
             )
         assert "destination country" in str(excinfo.value)
+
+
+class TestBrowserWalletJourney:
+    """Real HTTP handlers and PostgreSQL, with synthetic provider events only."""
+
+    @pytest.fixture
+    def session_factory(self):
+        import os
+
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.schema import CreateSchema, DropSchema
+        from sqlmodel import Session, SQLModel, create_engine
+
+        if not os.getenv("TEST_DATABASE_URL"):
+            pytest.skip("requires disposable PostgreSQL")
+        schema = f"browser_wallet_{uuid4().hex}"
+        engine = create_engine(
+            os.environ["TEST_DATABASE_URL"],
+            connect_args={"options": f"-csearch_path={schema}"},
+        )
+        with engine.begin() as conn:
+            conn.execute(CreateSchema(schema))
+        try:
+            SQLModel.metadata.create_all(engine)
+            yield sessionmaker(bind=engine, class_=Session, expire_on_commit=False)
+        finally:
+            with engine.begin() as conn:
+                conn.execute(DropSchema(schema, cascade=True))
+            engine.dispose()
+
+    def test_short_call_and_replayed_hangup(
+        self, calling_api, session_factory, adapter, clock, monkeypatch
+    ):
+        from app.calling.contract import ProviderEvent
+        from app.worker import _resolve_deadline
+
+        client, user_id = _authenticated(calling_api)
+        _publish_rate(session_factory, clock)
+        _fund(session_factory, user_id, amount="90.00")
+        facts = {"destination": "+2348031234567", "currency": "NGN"}
+
+        def quote(seconds):
+            response = client.get(
+                "/v1/calls/eligibility", params={**facts, "requested_seconds": seconds}
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        assert quote(600)["fundable"] is False
+        assert quote(180)["fundable"] is True
+        assert Decimal(quote(180)["max_charge_amount"]) == Decimal("90")
+        device = {"device_id": "web-01"}
+        assert client.post("/v1/calls/client-session", json=device).status_code == 200
+        payload = {
+            **device,
+            **facts,
+            "requested_seconds": 180,
+            "idempotency_key": "browser-attempt-1",
+        }
+        auth = client.post("/v1/calls/authorize", json=payload)
+        assert auth.status_code == 201, auth.text
+        key = auth.json()["attempt_id"]
+        retry = client.post("/v1/calls/authorize", json=payload)
+        assert retry.json()["attempt_id"] == key
+        assert Decimal(quote(60)["available_amount"]) == 0
+        path = f"/v1/calls/{key}"
+        start = client.post(f"{path}/start", params=device)
+        assert start.status_code == 200, start.text
+        assert start.json()["max_seconds"] == 180
+        assert start.json()["correlation"] == key
+
+        def deliver(kind, leg, delay, repeat=False):
+            clock.advance(seconds=delay)
+            event = ProviderEvent(
+                event_id=str(uuid4()),
+                event_type=kind,
+                occurred_at=clock(),
+                leg=ProviderLegHandle(
+                    control_id=leg, connection_id="conn-1", credential_id="cred-1"
+                ),
+                claimed_destination=facts["destination"],
+                client_state={"attempt_id": key},
+            )
+            # Stub the adapter boundary. Signature verification has separate tests.
+            monkeypatch.setattr(adapter, "parse_event", lambda body, headers: event)
+            for _ in range(2 if repeat else 1):
+                ack = client.post("/v1/webhooks/calling/events", json={})
+                assert ack.status_code == 202, ack.text
+
+        deliver("call.initiated", "web-leg", 0)
+        deliver("call.answered", "dest-1", 3)
+        assert client.get(path).json()["state"] == "answered"
+        deliver("call.hangup", "dest-1", 61)
+        deliver("call.hangup", "web-leg", 1, repeat=True)
+        receipt = client.get(path).json()["charge"]
+        assert Decimal(receipt["amount"]) == Decimal("60.00")
+        assert receipt["is_final"] is False
+        assert Decimal(quote(60)["available_amount"]) == 0
+        charging = calling_api.state.call_charging_service
+        clock.advance(seconds=charging.supplier_cost_wait_seconds)
+        with session_factory() as session:
+            for deadline in charging.claim_due(session):
+                _resolve_deadline(
+                    session,
+                    charging,
+                    calling_api.state.call_lifecycle_service,
+                    deadline,
+                )
+            session.commit()
+        # The supplier wait outlasts the customer access token.
+        client, returning_user = _authenticated(calling_api)
+        assert returning_user == user_id
+        response = client.get("/v1/calls")
+        assert response.status_code == 200, response.text
+        history = response.json()["attempts"]
+        assert len(history) == 1
+        assert history[0]["charge"]["is_final"] is True
+        assert Decimal(history[0]["charge"]["amount"]) == Decimal("60.00")
+        assert Decimal(quote(60)["available_amount"]) == Decimal("30.00")
