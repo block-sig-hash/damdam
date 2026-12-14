@@ -147,10 +147,10 @@ async function callingRequest<T>(
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      // The API is a separate origin and authorizes by bearer token, so no
-      // cookie is sent and there is no CSRF surface to defend here. Saying so
-      // explicitly: `omit` is a decision, not a default left unexamined.
-      credentials: "omit",
+      // Access checks the same-origin gateway cookie. The API still requires
+      // the consumer bearer token, even behind that gateway.
+      credentials: "same-origin",
+      redirect: "error",
     });
   } catch {
     throw new CallingApiError(

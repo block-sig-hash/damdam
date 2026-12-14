@@ -97,10 +97,12 @@ function ConsumerSignIn({ onSignedIn }: { onSignedIn: () => void }) {
     setBusy(true);
     setError("");
     try {
-      await requestConsumerSignIn(email, getClientLocale());
+      await requestConsumerSignIn(email.trim(), getClientLocale());
       setSent(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("signIn.failed"));
+      setError(caught instanceof Error && !(caught instanceof TypeError)
+        ? caught.message
+        : t("signIn.connectionFailed"));
     } finally {
       setBusy(false);
     }
@@ -111,10 +113,10 @@ function ConsumerSignIn({ onSignedIn }: { onSignedIn: () => void }) {
     setBusy(true);
     setError("");
     try {
-      await confirmConsumerSignIn(token);
+      await confirmConsumerSignIn(token.trim());
       onSignedIn();
-    } catch {
-      setError(t("signIn.failed"));
+    } catch (caught) {
+      setError(t(caught instanceof TypeError ? "signIn.connectionFailed" : "signIn.failed"));
     } finally {
       setBusy(false);
     }
@@ -349,6 +351,7 @@ function CallingArea({
         <section className={styles.personal} data-testid="calls-personal">
           <h2>{t("personal.heading")}</h2>
           <p>{t("personal.body")}</p>
+          {!live && <a href="/audio-test.html">{t("personal.testAudio")}</a>}
         </section>
 
         {live && snapshot ? (
