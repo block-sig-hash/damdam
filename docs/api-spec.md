@@ -1304,7 +1304,7 @@ and **recovery must not require access to a SIM**.
 |---|---|---|
 | `POST /v1/auth/email/verify/request` | Bearer | Claim an email for the signed-in account and send proof-of-ownership |
 | `POST /v1/auth/email/verify/confirm` | none | Confirm ownership with the emailed token |
-| `POST /v1/auth/email/login/request` | none | Send a passwordless email link for signup or login |
+| `POST /v1/auth/email/login/request` | none | Send a single-use email code for signup or login |
 | `POST /v1/auth/email/login/confirm` | none | Prove control, then create or authenticate the email account |
 | `POST /v1/auth/email/recovery/request` | none | Request account recovery for an address |
 | `POST /v1/auth/email/recovery/confirm` | none | Consume the token, revoke prior sessions, issue a new one |
@@ -1336,6 +1336,13 @@ same rule. Email signup may create a user with null phone and platform fields.
 | `identity_token_expired` | 400 |
 | `identifier_already_verified` | 409 |
 | `identity_send_throttled` | 429, with `Retry-After` |
+| `identity_delivery_unavailable` | 503 for a delivery failure during login or verification |
+
+When delivery fails, the sender rolls back the unsent token. Recovery keeps the
+same generic 200 response as an unknown address. Delivering authentication
+codes requires a configured Resend sender. Staging only sends when an explicit
+`IDENTITY_PILOT_RECIPIENT` is configured with the sending key. The pilot
+gateway keeps all identity endpoints private.
 
 ### Throttling
 
@@ -2554,3 +2561,28 @@ mobile client can show the recipient-visible number before reserving money.
 
 The field is response-only. The client still cannot nominate an identity, and
 the preview remains non-mutating: it writes no attempt and holds no balance.
+
+## 7.46 Public preview website (isolated Worker, outside FastAPI)
+
+Only HTTPS same-origin POSTs on damdam.tel, without query strings. No public reads.
+
+* /early-access accepts up to 4096 bytes of JSON with email, kind
+  (personal/team), locale (en/fr), website (empty trap), token (Turnstile).
+  Valid requests including repeats return an empty 204. Errors use 400
+  for malformed input, 403 for origin or verification failure, 413 for
+  oversized bodies, 429 for throttling and 503 for unavailable services.
+* /metrics accepts an empty body and an X-DamDam-Event header containing
+  en or fr, a dot, and view/access/pilot/contact. Only after opt-in.
+  No email, URL, preview digits or device details. Returns 204 on acceptance.
+* No messages, accounts, billing or calls are triggered. See data model §6.61.
+
+## 7.47 Amendment — Campaign totals on the public preview
+
+After opt-in, a view sent to `POST /metrics` (§7.46) may include
+`X-DamDam-Campaign` with three dot-separated categories in the order
+source, medium, campaign. For example, `google.cpc.launch` is valid.
+The browser classifies unknown values as `other`, missing values as
+`none` and omits the header for untagged views. The Worker validates
+each position against its own list. It returns 400 for invalid categories
+or a campaign header on a click. Tagged views count toward both the
+general view total and the campaign breakdown (§6.62 of the data model).

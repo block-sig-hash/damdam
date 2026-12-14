@@ -270,7 +270,7 @@ describe("AC-48.3 — what the surface says", () => {
     fireEvent.click(screen.getByTestId("calls-digit-4"));
     fireEvent.click(screen.getByTestId("calls-backspace"));
 
-    expect(screen.getByTestId("calls-destination")).toHaveProperty("value", "+4");
+    expect(screen.getByTestId("calls-destination")).toHaveProperty("value", "4");
   });
 
   it("never renders a missing cost as zero", async () => {
@@ -363,4 +363,43 @@ describe("AC-48.3 — what the surface says", () => {
       expect(element.getAttribute("tabindex")).not.toBe("-1");
     }
   });
+});
+
+it("refreshes the maximum and available funds for a shorter call", async () => {
+  signInAsConsumer();
+  render(<CallsPage />);
+  fireEvent.change(await screen.findByTestId("calls-destination"), {
+    target: { value: ELIGIBILITY.destination_e164 },
+  });
+  await screen.findByTestId("calls-rate");
+  getEligibility.mockResolvedValueOnce({
+    ...ELIGIBILITY, max_seconds: 60, max_charge_amount: "120.00",
+  });
+  fireEvent.change(screen.getByTestId("calls-duration"), { target: {value:"60"} });
+  await waitFor(() => expect(getEligibility).toHaveBeenLastCalledWith({
+    destination: ELIGIBILITY.destination_e164, currency: "NGN", requestedSeconds: 60,
+  }));
+  await waitFor(() =>
+    expect(screen.getByTestId("calls-preview").textContent).toContain("120.00 NGN"),
+  );
+  expect(authorizeCall).not.toHaveBeenCalled();
+});
+
+it("places a handset under the keys and requires confirmation before connecting", async () => {
+  signInAsConsumer();
+  render(<CallsPage />);
+  fireEvent.change(await screen.findByTestId("calls-destination"), {
+    target: { value: ELIGIBILITY.destination_e164 },
+  });
+  await screen.findByTestId("calls-rate");
+  const call = screen.getByTestId("calls-place");
+  expect(call.querySelector("svg")).toBeTruthy();
+  expect(call.parentElement?.contains(screen.getByTestId("calls-backspace"))).toBe(true);
+  const open = vi.fn();
+  const dialog = screen.getByTestId("calls-confirmation");
+  Object.assign(dialog, {showModal: open});
+  fireEvent.click(call);
+  expect(open).toHaveBeenCalledOnce();
+  expect(dialog.textContent).toContain("1200.00 NGN");
+  expect(authorizeCall).not.toHaveBeenCalled();
 });

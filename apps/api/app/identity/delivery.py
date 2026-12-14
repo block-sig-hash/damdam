@@ -1,13 +1,4 @@
-"""Out-of-band delivery of identity tokens, behind a transport abstraction.
-
-Email is the adopted launch channel, while live provider delivery remains gated
-on provider configuration and secret provisioning. The service depends on this
-Protocol so that selecting that provider does not rewrite the identity flow.
-
-`RecordingDeliveryTransport` is the test transport. It is the only
-implementation this chunk ships that actually does anything, and it sends
-nothing anywhere.
-"""
+"""Out-of-band identity delivery. Resend is opt-in for a single staging recipient."""
 
 from dataclasses import dataclass, field
 from typing import Protocol

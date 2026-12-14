@@ -1,0 +1,62 @@
+[hidden]{display:none!important}
+body{color:var(--color-primary-700)}
+button,select{cursor:pointer}
+body{height:100vh;height:100dvh;display:flex;flex-direction:column}
+.page{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+.page>header,.page>footer{flex:none}
+.page header .language{padding:12px 0}
+@media(min-width:861px){.page header .language{display:none}}
+.page main{flex:1}
+.page .bar{gap:18px}
+.skip{position:absolute;left:12px;top:-200px;z-index:3;background:white;padding:14px}
+.skip:focus{top:10px}
+body :focus-visible{outline:3px solid var(--color-primary-700);outline-offset:3px}
+.page .business :focus-visible{outline-color:white}
+.legal{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center;font-size:.94rem}
+.page .legal a,.fine a,#consent a,.document p a,.signup p a{text-decoration:underline;text-underline-offset:3px}
+#settings{background:none;color:var(--color-primary-500);padding:4px 6px;text-decoration:underline;text-underline-offset:3px}
+#consent{position:relative;flex:none;background:white;border-top:1px solid var(--color-gray-300);box-shadow:0 -5px 28px #073e4510;z-index:2;max-height:48dvh;overflow:auto}
+.choices{width:min(88%,1160px);margin:auto;display:flex;gap:22px;align-items:center;justify-content:space-between;padding:18px 0 max(18px,env(safe-area-inset-bottom))}
+.choices strong{font-size:1.05rem}
+.choices p{font-size:.94rem;line-height:1.5;margin:4px 0 0;color:var(--color-gray-700);max-width:74ch}
+.options{display:flex;gap:12px}
+.options button{background:var(--color-white);color:var(--color-primary-500);border:1.5px solid currentColor;flex:1;min-width:112px;padding:10px 16px}
+.options button:hover{background:var(--color-primary-100)}
+.signup{background:var(--mint);padding-block:var(--section)}
+.signup p{margin-top:16px;max-width:44ch}
+.signup form{background:white;padding:clamp(18px,3vw,36px);border:1px solid var(--rule);border-radius:22px;min-width:0}
+.signup label{display:block;font-weight:700;margin-bottom:6px}
+.signup input,.signup select{width:100%;color:var(--ink);font:inherit;font-size:1rem;border:1px solid var(--color-gray-600);border-radius:10px;min-height:50px;padding:10px 12px;margin-bottom:18px;background:white}
+.signup .fine{font-size:.9rem;margin:0 0 18px;color:var(--color-gray-700)}
+.signup button{width:100%;padding:14px}
+.signup button:disabled{background:var(--ink);opacity:1}
+#result:empty{margin:0}
+#result{font-weight:700}
+.document{width:min(88%,740px);margin:0 auto;padding-block:var(--section)}
+.document h1{font-size:clamp(2.35rem,5vw,4.5rem)}
+.document h2{font-size:1.5rem;margin:36px 0 12px;letter-spacing:-.03em}
+.document p{margin-top:15px;color:var(--color-gray-700);font-size:1.07rem}
+.document .cta{margin-top:38px}
+.page .keys button{border-color:#829494}
+.page .pad button:disabled{opacity:1;color:var(--color-gray-600)}
+.page .pad .clear{min-height:48px}
+.page .bar nav a,.legal a{padding-block:10px}
+.page .bar [role=group]{overflow-wrap:normal}
+@media(max-width:860px){
+  .choices{flex-direction:column;align-items:stretch;gap:10px;padding-block:12px}
+  .choices p{font-size:.9rem;margin-top:3px}
+  .hero .split{padding-top:38px;gap:42px}
+  .page footer{gap:8px}
+  .options button{min-width:0}
+  .page .legal{gap:6px 10px}
+  .page header .brand:only-child{margin:auto}
+  .split,.questions,.how ol{grid-template-columns:minmax(0,1fr)}
+  .page .visual{min-width:0;grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:390px){
+ .page .hero h1{font-size:2.3rem}
+ .page .signup form{padding:14px}
+ .page .cta{padding:14px 13px}
+ .page .pad{padding:13px}
+}
+@media(max-height:465px){.choices{flex-direction:row}.choices strong{display:none}.options{gap:6px;flex-wrap:wrap}.choices p{font-size:.83rem}}

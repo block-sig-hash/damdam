@@ -388,8 +388,9 @@ class TestIdempotency:
             occurred_at=backdated,
         )
         session.commit()
-        assert entry.occurred_at.replace(tzinfo=timezone.utc) == backdated
-        assert entry.recorded_at.replace(tzinfo=timezone.utc) == NOW
+        # PostgreSQL may return a local offset. Compare the instants directly.
+        assert entry.occurred_at == backdated
+        assert entry.recorded_at == NOW
 
 
 # --- posted history is never edited ------------------------------------------
@@ -971,7 +972,7 @@ class TestLegacyBackfill:
         session.commit()
 
         entry = session.exec(select(JournalEntry)).one()
-        assert entry.occurred_at.replace(tzinfo=timezone.utc) == paid
+        assert entry.occurred_at == paid
 
     def test_a_dry_run_writes_nothing_but_still_reconciles(self, session, service):
         self._legacy_payment(session, "5000.00")

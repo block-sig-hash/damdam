@@ -12,6 +12,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -47,16 +48,22 @@ export default function LoginPage() {
               onChange={(event) => setEmail(event.target.value)}
             />
           </label>
-          <label>
+          <label htmlFor="account-password">
             {t("password")}
             <input
               required
-              type="password"
+              id="account-password"
+              type={visible ? "text" : "password"}
               autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
           </label>
+          <button type="button" className="password-visibility"
+            aria-controls="account-password" aria-pressed={visible}
+            onClick={() => setVisible(current => !current)}>
+            {t(visible ? "hidePassword" : "showPassword")}
+          </button>
           {error ? <p className="error" role="alert">{error}</p> : null}
           <button type="submit" disabled={submitting}>
             {submitting ? t("signingIn") : t("signIn")}

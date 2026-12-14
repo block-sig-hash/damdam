@@ -8,17 +8,7 @@
  * component, and all of which keep costing money after the element that created
  * them has been unmounted.
  *
- * ## What the browser can be asked, and what it cannot
- *
- * Unlike the mobile side, two of these questions are answerable today without
- * any SDK: whether the browser supports capture at all, and whether the person
- * will grant the microphone. `mediaSupport()` and the permission request in
- * `session.ts` are therefore real implementations rather than placeholders.
- *
- * What is *not* answerable is everything after that — connect, dial, DTMF,
- * mute, hangup — because no supported SDK is installed. `UnavailableCallAdapter`
- * says so by refusing, rather than resolving and letting every screen look
- * finished.
+ * The private Telnyx pilot is opt-in. Normal builds stay unavailable.
  */
 
 export type CallClientCapabilities = {
@@ -103,14 +93,7 @@ export function mediaSupport(): MediaSupport {
     : "unsupported";
 }
 
-/**
- * The adapter this build ships. It refuses, and names why.
- *
- * No supported Telnyx WebRTC SDK is installed: D1 is open, there is no account,
- * and V01 could verify the browser client only from documentation. Replacing
- * this is a change to `registry.ts` plus one new adapter module — the boundary
- * exists so that it is.
- */
+/** Fail closed unless the private pilot is explicitly enabled. */
 export class UnavailableCallAdapter implements CallClientAdapter {
   readonly name = "unavailable";
   readonly available = false;

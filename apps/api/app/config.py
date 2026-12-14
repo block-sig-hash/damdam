@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     hto_email_verification_ttl_hours: int = 24
     notification_timeout_seconds: int = 10
     resend_api_key: str = ""
+    identity_pilot_recipient: str = ""
     resend_from_email: str = "DamDam <operators@damdam.app>"
     whatsapp_access_token: str = ""
     whatsapp_phone_number_id: str = ""
@@ -125,6 +126,9 @@ class Settings(BaseSettings):
     telnyx_base_url: str = "https://api.telnyx.com/v2"
     telnyx_api_key: str = ""
     telnyx_connection_id: str = ""
+    # The browser uses the credential connection. Server-side dial requests
+    # can target a separate Voice API application.
+    telnyx_call_control_application_id: str = ""
     telnyx_public_key: str = ""
     voice_request_timeout_seconds: int = 15
     telnyx_webhook_tolerance_seconds: int = 300
@@ -154,6 +158,7 @@ class Settings(BaseSettings):
     # blockers B1-B5 close. These default to off; see the validator below for
     # why turning the route on takes more than a flag.
     calling_live_routes_enabled: bool = False
+    calling_reviewed_costs_file: str = ""
     #: The recorded account-test artifact proving a client credential cannot
     #: reach emergency or direct PSTN routing on its own (blocker B1). A
     #: reference, not evidence in itself -- but a route cannot be enabled

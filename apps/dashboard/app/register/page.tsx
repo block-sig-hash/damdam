@@ -20,6 +20,7 @@ export default function RegistrationPage() {
   const locale = useLocale() as AppLocale;
   const t = useTranslations("auth");
   const [form, setForm] = useState(initialForm);
+  const [visible, setVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState("");
@@ -114,11 +115,12 @@ export default function RegistrationPage() {
               }
             />
           </label>
-          <label>
+          <label htmlFor="account-password">
             {t("password")}
             <input
               required
-              type="password"
+              id="account-password"
+              type={visible ? "text" : "password"}
               minLength={8}
               maxLength={128}
               autoComplete="new-password"
@@ -127,6 +129,11 @@ export default function RegistrationPage() {
             />
             <span className="hint">{t("passwordHint")}</span>
           </label>
+          <button type="button" className="password-visibility"
+            aria-controls="account-password" aria-pressed={visible}
+            onClick={() => setVisible(current => !current)}>
+            {t(visible ? "hidePassword" : "showPassword")}
+          </button>
 
           {error ? <p className="error" role="alert">{error}</p> : null}
           <button type="submit" disabled={submitting}>

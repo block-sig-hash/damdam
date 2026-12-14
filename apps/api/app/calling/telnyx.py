@@ -300,7 +300,10 @@ class TelnyxCallingAdapter:
             "POST",
             "/calls",
             json={
-                "connection_id": self.settings.telnyx_connection_id,
+                "connection_id": (
+                    self.settings.telnyx_call_control_application_id
+                    or self.settings.telnyx_connection_id
+                ),
                 "from": identity,
                 "to": destination,
                 "time_limit_secs": bound,

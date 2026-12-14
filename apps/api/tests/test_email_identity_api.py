@@ -476,3 +476,28 @@ def test_throttling_is_scoped_per_address(api):
         "/v1/auth/email/recovery/request", json={"email": "someone.else@example.test"}
     )
     assert other.status_code == 200
+
+
+def test_identity_delivery_failures_remain_private(api, transport, monkeypatch):
+    from app.identity.resend import IdentityDeliveryError
+
+    client = _anonymous(api)
+    login = "/v1/auth/email/login/"
+    recovery = "/v1/auth/email/recovery/request"
+    initial = client.post(login + "request", json={"email": VICTIM_EMAIL})
+    assert initial.status_code == 200
+    token = transport.last_token()
+    assert client.post(login + "confirm", json={"token": token}).status_code == 200
+
+    def unavailable(request):
+        raise IdentityDeliveryError()
+
+    monkeypatch.setattr(transport, "send", unavailable)
+    known = client.post(recovery, json={"email": VICTIM_EMAIL})
+    unknown = client.post(recovery, json={"email": UNKNOWN_EMAIL})
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json()
+    failed = client.post(login + "request", json={"email": UNKNOWN_EMAIL})
+    assert failed.status_code == 503
+    assert failed.json()["error"] == "identity_delivery_unavailable"
+    assert UNKNOWN_EMAIL not in failed.text

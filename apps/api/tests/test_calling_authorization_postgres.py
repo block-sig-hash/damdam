@@ -1037,9 +1037,7 @@ def test_same_key_different_duration_is_a_conflict(session, service, ledger, clo
     user = _user(session)
     _fund(session, ledger, user)
     _tariff(session, clock)
-    _authorize(
-        service, session, user, idempotency_key="duration", requested_seconds=60
-    )
+    _authorize(service, session, user, idempotency_key="duration", requested_seconds=60)
     with pytest.raises(CallAuthorizationError, match="different call"):
         _authorize(
             service,
@@ -1048,3 +1046,115 @@ def test_same_key_different_duration_is_a_conflict(session, service, ledger, clo
             idempotency_key="duration",
             requested_seconds=120,
         )
+
+
+def test_unused_grant_recovers_funds_once_after_browser_loss(
+    session, service, ledger, clock, engine
+):
+    user = _user(session)
+    credit = _fund(session, ledger, user)
+    _tariff(session, clock)
+    attempt = _authorize(service, session, user)
+    service.start(session, user, attempt.id)
+    session.commit()
+    assert ledger.available(session, credit) == Decimal("9700.00")
+    clock.advance(seconds=service.grant_ttl_seconds - 1)
+    assert service.expire_unused(session) == 0
+    clock.advance(seconds=1)
+    # A concurrent event handler may already be holding this attempt.
+    session.exec(
+        select(CallAttempt).where(CallAttempt.id == attempt.id).with_for_update()
+    ).one()
+    with Session(engine) as second:
+        second.exec(text("SET LOCAL lock_timeout = '500ms'"))
+        assert service.expire_unused(second) == 0
+    session.rollback()
+    service.route_enabled = False
+    assert service.expire_unused(session) == 1
+    session.commit()
+    assert attempt.state is AttemptState.EXPIRED
+    assert attempt.ended_at == clock()
+    assert not service.consume_grant(session, attempt.id)
+    assert ledger.available(session, credit) == Decimal("10000.00")
+    assert ledger.balance(session, credit) == Decimal("10000.00")
+    assert service.expire_unused(session) == 0
+
+
+def test_expiry_leaves_consumed_grant_and_cancelled_attempt_alone(
+    session, service, ledger, clock
+):
+    user = _user(session)
+    credit = _fund(session, ledger, user)
+    _tariff(session, clock)
+    live = _authorize(service, session, user)
+    assert service.consume_grant(session, live.id)
+    cancelled = _authorize(service, session, user)
+    service.stop(session, user, cancelled.id)
+    clock.advance(seconds=service.grant_ttl_seconds + 1)
+    assert service.expire_unused(session) == 0
+    assert ledger.available(session, credit) == Decimal("9700.00")
+    assert cancelled.state is AttemptState.CANCELLED
+
+
+def test_cost_guard_refuses_underpriced_preview_and_authorization_before_hold(
+    service, ledger, session, clock
+):
+    from app.calling.margin import Cost, MarginGuard
+
+    user = _user(session)
+    credit = _fund(session, ledger, user)
+    _tariff(session, clock)
+    service.margin_guard = MarginGuard(
+        routes=[
+            Cost.model_validate(
+                dict(
+                    prefix="+234803",
+                    currency="NGN",
+                    evidence="fixture only",
+                    expires_at=clock() + timedelta(hours=1),
+                    fee_fraction=".06",
+                    minute_cost="19.70",
+                    setup_cost="0",
+                )
+            )
+        ]
+    )
+    with pytest.raises(CallAuthorizationError, match="rate_unavailable"):
+        service.preview(session, user, "+2348031234567", currency="NGN")
+    with pytest.raises(CallAuthorizationError, match="rate_unavailable"):
+        _authorize(service, session, user)
+    assert ledger.available(session, credit) == Decimal("10000.00")
+    assert not session.exec(select(Reservation)).all()
+
+
+def test_cost_expiry_before_start_prevents_new_spend_and_allows_release(
+    service, ledger, session, clock
+):
+    from app.calling.margin import MarginGuard
+
+    user = _user(session)
+    credit = _fund(session, ledger, user)
+    _tariff(session, clock)
+    service.margin_guard = MarginGuard.model_validate(
+        {
+            "routes": [
+                {
+                    "prefix": "+234803",
+                    "currency": "NGN",
+                    "evidence": "synthetic approval",
+                    "minute_cost": "18",
+                    "setup_cost": "0",
+                    "fee_fraction": ".06",
+                    "expires_at": clock() + timedelta(seconds=15),
+                }
+            ]
+        }
+    )
+    attempt = _authorize(service, session, user)
+    assert ledger.available(session, credit) == Decimal("9700")
+    clock.advance(seconds=15)
+    with pytest.raises(CallAuthorizationError, match="rate_unavailable"):
+        service.start(session, user, attempt.id)
+    assert not service.consume_grant(session, attempt.id)
+    service.stop(session, user, attempt.id)
+    assert ledger.available(session, credit) == Decimal("10000")

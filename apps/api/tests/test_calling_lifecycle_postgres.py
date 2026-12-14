@@ -854,3 +854,105 @@ def test_membership_revocation_stops_only_the_members_work_calls(
     assert set(adapter.hangups) == {"client-1", "dest-1"}
     assert personal_user.id != work_user.id
     assert personal.stop_requested_at is None
+
+
+def test_browser_call_from_funded_grant_through_final_receipt(
+    session, adapter, authorization, clock
+):
+    from app.calling.models import ChargeState
+    from app.worker import _resolve_deadline
+
+    ledger = authorization.ledger
+    charging = CallChargingService(ledger, clock=clock, supplier_cost_wait_seconds=600)
+    lifecycle = CallLifecycleService(
+        adapter, authorization, clock=clock, charging=charging
+    )
+    user, attempt = _attempt(session, authorization, clock)
+    credit = ledger.account(
+        session,
+        "NGN",
+        AccountKind.SERVICE_CREDIT,
+        OwnerKind.USER,
+        owner_user_id=user.id,
+    )
+    assert ledger.available(session, credit) == Decimal("9700")
+    device = session.get(CallingClientCredential, attempt.client_credential_id)
+    grant = authorization.start(session, user, attempt.id, device_id=device.device_id)
+    assert grant.max_seconds == 600
+
+    def deliver(kind, control, elapsed):
+        clock.advance(seconds=elapsed)
+        adapter.parsed = _event(attempt, kind, control_id=control, occurred_at=clock())
+        assert (
+            lifecycle.ingest(session, b"{}", {}).disposition is EventDisposition.APPLIED
+        )
+        session.commit()
+
+    deliver("call.initiated", "client-1", 0)
+    assert len(adapter.created) == 1
+    assert adapter.created[0]["time_limit_seconds"] == 600
+    deliver("call.answered", "dest-1", 4)
+    assert len(adapter.bridged) == 1
+    deliver("call.hangup", "dest-1", 61)
+    assert adapter.hangups == ["client-1"]
+    deliver("call.hangup", "client-1", 2)
+    assert (
+        lifecycle.ingest(session, b"{}", {}).disposition is EventDisposition.DUPLICATE
+    )
+    assert attempt.state is AttemptState.COMPLETED
+    # 61 seconds at 30 per started minute, excluding setup and teardown.
+    charge = charging.charge_for_attempt(session, attempt)
+    assert charge.charged_amount == Decimal("60")
+    assert charge.state is ChargeState.PROVISIONAL
+    assert ledger.available(session, credit) == Decimal("9700")
+    clock.advance(seconds=600)
+    for deadline in charging.claim_due(session):
+        _resolve_deadline(session, charging, lifecycle, deadline)
+    session.commit()
+    assert charge.state is ChargeState.FINAL
+    assert ledger.available(session, credit) == Decimal("9940")
+    assert ledger.balance(session, credit) == Decimal("9940")
+    assert session.get(Reservation, attempt.reservation_id).released_amount == Decimal(
+        "240"
+    )
+    assert attempt.end_reason == "provider_hangup"
+
+
+def test_expiry_never_frees_a_grant_with_provider_work(
+    session, authorization, lifecycle, clock
+):
+    _, attempt = _attempt(session, authorization, clock)
+    lifecycle.begin_operation(session, attempt, OperationKind.CREATE_DESTINATION_LEG)
+    clock.advance(seconds=authorization.grant_ttl_seconds + 1)
+    assert authorization.expire_unused(session) == 0
+    assert (
+        session.get(Reservation, attempt.reservation_id).state is ReservationState.HELD
+    )
+
+
+def test_renewal_cuts_off_both_legs_at_authorized_duration(
+    session, adapter, authorization, clock
+):
+    from app.worker import _resolve_deadline
+
+    charging = CallChargingService(authorization.ledger, clock=clock)
+    lifecycle = CallLifecycleService(
+        adapter, authorization, clock=clock, charging=charging
+    )
+    _, attempt = _attempt(session, authorization, clock)
+    adapter.parsed = _event(attempt, "call.initiated")
+    lifecycle.ingest(session, b"{}", {})
+    adapter.parsed = _event(attempt, "call.answered", control_id="dest-1")
+    lifecycle.ingest(session, b"{}", {})
+    for elapsed in range(60, 601, 60):
+        clock.advance(seconds=60)
+        (deadline,) = charging.claim_due(session)
+        _resolve_deadline(session, charging, lifecycle, deadline)
+        session.commit()
+        if elapsed < 600:
+            assert not adapter.hangups
+    assert sorted(adapter.hangups) == ["client-1", "dest-1"]
+    assert attempt.stop_requested_at == clock()
+    assert (
+        session.get(Reservation, attempt.reservation_id).state is ReservationState.HELD
+    )

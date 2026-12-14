@@ -39,6 +39,7 @@ from sqlalchemy import CursorResult, text, update
 from sqlmodel import Session, col, select
 
 from app.auth.models import User, utc_now
+from app.calling.margin import MarginGuard
 from app.calling.models import (
     ATTEMPT_STATE_RANK,
     TERMINAL_ATTEMPT_STATES,
@@ -153,6 +154,7 @@ class CallAuthorizationService:
         grant_ttl_seconds: int = 120,
         max_call_seconds: int = 3600,
         route_enabled: bool = False,
+        margin_guard: MarginGuard | None = None,
     ) -> None:
         self.ledger = ledger
         self.clock = clock
@@ -162,6 +164,7 @@ class CallAuthorizationService:
         self.grant_ttl_seconds = grant_ttl_seconds
         self.max_call_seconds = max_call_seconds
         self.route_enabled = route_enabled
+        self.margin_guard = margin_guard
 
     # --- preview ----------------------------------------------------------
 
@@ -406,6 +409,8 @@ class CallAuthorizationService:
                 "calling_route_disabled",
                 "outbound internet calling is not enabled on this deployment",
             )
+        if not self._within_margin(attempt):
+            raise CallAuthorizationError("rate_unavailable")
         return StartInstruction(
             attempt_id=attempt.id,
             destination_e164=attempt.e164_destination,
@@ -415,6 +420,17 @@ class CallAuthorizationService:
         )
 
     # --- consume ----------------------------------------------------------
+
+    def _within_margin(self, attempt: CallAttempt) -> bool:
+        return self.margin_guard is None or self.margin_guard.allows(
+            now=self.clock(),
+            destination=attempt.e164_destination,
+            currency=attempt.currency,
+            per_minute=attempt.rate_per_minute_amount,
+            setup=attempt.rate_setup_amount,
+            minimum=attempt.rate_minimum_seconds,
+            increment=attempt.rate_increment_seconds,
+        )
 
     def consume_grant(self, session: Session, attempt_id: UUID) -> bool:
         """Spend the grant, exactly once, atomically. Returns whether we won.
@@ -442,6 +458,8 @@ class CallAuthorizationService:
             self._resolve_scope(session, user, attempt.organization_id)
             self._resolve_credential(session, user, attempt.client_credential_id)
         except CallAuthorizationError:
+            return False
+        if not self._within_margin(attempt):
             return False
         if reservation_for(session, attempt).state is not ReservationState.HELD:
             return False
@@ -512,6 +530,44 @@ class CallAuthorizationService:
         return attempt
 
     # --- stop and scoped reads --------------------------------------------
+
+    def expire_unused(self, session: Session, *, limit: int = 50) -> int:
+        """Recover untouched grants even when the browser never sends stop.
+
+        Lock in the same order as consume_grant and stop. Provider work in
+        any state requires its own reconciliation, even after grant expiry.
+        """
+        attempts = session.exec(
+            select(CallAttempt)
+            .where(
+                CallAttempt.state == AttemptState.AUTHORIZED,
+                col(CallAttempt.grant_consumed_at).is_(None),
+                col(CallAttempt.expires_at) <= self.clock(),
+                ~select(CallLeg.id)
+                .where(CallLeg.attempt_id == CallAttempt.id)
+                .exists(),
+                ~select(CallOperation.id)
+                .where(CallOperation.attempt_id == CallAttempt.id)
+                .exists(),
+            )
+            .order_by(col(CallAttempt.expires_at), col(CallAttempt.id))
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        ).all()
+        for attempt in attempts:
+            reservation = session.exec(
+                select(Reservation)
+                .where(Reservation.id == attempt.reservation_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ).one()
+            if reservation.state is ReservationState.HELD:
+                self.ledger.release(session, reservation)
+            self.advance(
+                session, attempt, AttemptState.EXPIRED, end_reason="grant_expired"
+            )
+        return len(attempts)
 
     def stop(
         self, session: Session, user: User, attempt_id: UUID, *, reason: str = "stopped"
@@ -706,6 +762,16 @@ class CallAuthorizationService:
                 )
             except RateNotFoundError:
                 continue
+            if self.margin_guard is not None and not self.margin_guard.allows(
+                now=now,
+                destination=destination.e164,
+                currency=currency,
+                per_minute=rate.per_minute_amount,
+                setup=rate.setup_amount,
+                minimum=rate.minimum_seconds,
+                increment=rate.increment_seconds,
+            ):
+                raise CallAuthorizationError("rate_unavailable")
             return rate, tariff
         raise CallAuthorizationError(
             "rate_unavailable",

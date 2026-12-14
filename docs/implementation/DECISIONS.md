@@ -357,3 +357,142 @@ delete a superseded decision; append the replacement.
   cross-mode exposure; D6 adds browser and outbound-mobile device evidence.
 - This is a scope approval, not acceptance of any new implementation or evidence
   of external approval. Preserve the carrier proof requirements in chunk 03.
+
+## Browser calling pilot — 11–14 December 2026
+
+The first milestone is outbound browser calling through Telnyx. The public
+website uses damdam.tel. Country codes identify numbering plans only.
+Enable destinations individually after confirming supplier permissions,
+pricing, billing increments and applicable approvals. See the
+[browser margin pilot](browser-margin-pilot.md) for the pricing model.
+Payment acceptance and release gates remain open.
+
+### Public preview and signup update — 13 December 2026
+
+The damdam-public Worker now serves six indexable routes on damdam.tel.
+The English and French homepages link to localised /privacy and /terms pages.
+The production marketing layer in apps/dashboard/scripts/build-public.mjs
+replaces the source dashboard’s email CTAs with a single early-access flow.
+The Next.js development server alone does not show the published flow.
+Registration, calling, payment, dashboard and product API routes remain closed.
+
+The separate prelaunch databases are documented in data-model §6.61 and the
+two POST handlers in api-spec §7.46. The website uses the trading name and
+hello@damdam.tel for now. Confirm the operator’s legal name, business address,
+transfer arrangements and terms before offering calls or accepting payments.
+The early-access form requests an invitation only. Do not email the list for
+other purposes.
+
+#### Build and release
+
+From apps/dashboard use Node 22.13+ with project dependencies installed. Run
+npm run build and npm run start -- -H 127.0.0.1 -p 3197. In a second terminal
+run node --test scripts/public-worker.check.mjs then
+node scripts/build-public.mjs > /tmp/damdam-public.mjs.
+Review only the generated files map for public assets. Do not publish the
+Next.js server or upload credentials from the development environment.
+
+Keep the production Worker module named worker.mjs and preserve its bindings.
+The public site key belongs in the build. The matching Turnstile secret must
+remain a secret_text binding named TURNSTILE_SECRET. Use the managed DamDam
+early access widget with action early_access and hostname damdam.tel.
+Bind SIGNUPS to damdam-waitlist and STATS to damdam-site-stats. Bind LIMITER
+to the Workers rate limiter at 15 requests per 60 seconds per path and IP.
+Keep the 03:17 UTC daily cleanup schedule. Preserve no-transform on HTML,
+disable invocation logging and traces, and keep query string redaction on.
+Check both languages in a browser after any deployment. Confirm zero analytics
+before opt-in and after rejection, withdrawal and recognised privacy signals.
+
+#### Operations
+
+Read aggregate counts with scripts/site-stats.sql in damdam-site-stats.
+Clicks are intent, never confirmed signups. In damdam-waitlist, use
+SELECT kind, locale, count(*) FROM early_access GROUP BY kind, locale
+for aggregate requests. Restrict addresses to authorised staff handling
+invitations or verified deletion requests. No public list or export route
+exists. No email is sent automatically. Check the Cloudflare scheduled events
+for failures. The schema file is divided into two separate database blocks.
+
+### Private identity pilot — 13 December 2026
+
+Resend delivery uses a domain-scoped sending key and a single allowlisted
+staging recipient. Open and click tracking are disabled. Check email quotas
+and off-host backups before enabling customer accounts.
+
+A separate Chromium harness using @telnyx/webrtc 2.29.0 registered the parked
+browser connection with no outbound profile. It was disabled again. Two local
+browser contexts exchanged synthetic audio over WebRTC. This did not exercise
+the customer dialer, a telephone destination, carrier billing or emergency
+restrictions. The live routes and the Voice API application remain disabled.
+The dashboard still needs its live SDK adapter and server-side call controls
+must be verified before an outbound trial.
+
+### Bilingual dialler and free browser tests — 13 December 2026
+
+The [website audit](public-site-audit.md) records the public deployment.
+The public preview formats numbers locally. Campaign reports count only
+opted-in views with recognised category buckets in the separate analytics
+database. Keep campaign data separate from early-access addresses.
+
+From apps/dashboard, with the production Next preview listening on loopback
+port 3208, reproduce the export and check its links and public assets with
+
+```sh
+DAMDAM_EXPORT_PORT=3208 node scripts/build-public.mjs > /tmp/damdam-release.mjs
+node scripts/audit-public.mjs /tmp/damdam-release.mjs
+node --test scripts/public-worker.check.mjs
+```
+
+The private dashboard now has a Telnyx browser adapter behind
+`NEXT_PUBLIC_TELNYX_PILOT`. Leave this flag off. The adapter was tested
+with simulated events and is excluded from the public release. If the
+start instruction fails, disconnect the registered browser and stop the
+server attempt. No number purchase, paid test or route activation was
+authorised. Verify carrier call correlation, outbound identity, permitted
+destinations and cost controls before enabling telephone calls.
+
+### Private browser call limits and wallet recovery — 13 December 2026
+
+The private dialler requests ten minutes by default. The caller can select
+1, 3, 5, 10, 15, 30 or 60 minutes. The API still bounds the duration and
+calculates the maximum at the published tariff. Device setup precedes
+reservation. If the destination, currency, time limit or maximum differs
+from the preview, the browser stops the attempt before dialling. A pending
+stop retains the attempt for reconciliation. No new payment or API contract
+is required.
+
+The existing deadline worker checks up to 50 unused grants per run after
+processing active deadlines. It skips locked attempts, consumed grants and
+attempts with provider work. For an unused grant that expired, it releases
+the hold without posting a charge. For an answered call, the renewal check
+also asks both legs to stop after the approved interval. This check depends
+on worker timing. The carrier duration limit remains essential. Once a call
+has reached the provider, the supplier reconciliation rules continue to
+apply to any remaining hold.
+
+The browser checks used simulated balances. The API journey in
+`tests/test_calling_api.py::TestBrowserWalletJourney` used real PostgreSQL
+and synthetic provider events. From 90 NGN at a fixture rate of 30 NGN
+per started minute, a ten-minute preview was unfundable. A three-minute
+approval reserved 90 NGN. After 61 seconds of talk time and a repeated
+hangup event there was one 60 NGN charge. When the reconciliation window
+elapsed, the returning test customer had 30 NGN available. This is a test
+fixture only. No customer funds, commercial tariff, Telnyx traffic or
+payment settlement is involved. The live pilot remains disabled.
+
+### Dialler preview and rate checks — 14 December 2026
+
+The public
+handset below the keypad opens a local preview. The private build asks
+for confirmation before calling. The [pricing and pilot handoff](browser-margin-pilot.md)
+documents the supplier import, the 33% approval checks and the pending Paris
+deployment. No carrier route or customer payment was enabled.
+
+### Shared phone keypad — 14 December 2026
+
+The homepage preview and private calls page share one keypad and country
+picker. Preview digits and searches stay in the browser. Run
+`node scripts/build-flags.mjs` from apps/dashboard when updating flag-icons
+or libphonenumber-js. Commit the generated image, licence, CSS and codes.
+The static flag sheet avoids per-country requests. Ascension Island and
+Tristan da Cunha use initials.

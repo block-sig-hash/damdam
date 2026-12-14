@@ -26,6 +26,7 @@ from app.calling import account_deletion as _calling_account_deletion  # noqa: F
 from app.calling.charging import CallChargingService
 from app.calling.contract import CallingAdapter, CallingError
 from app.calling.lifecycle import CallLifecycleError, CallLifecycleService
+from app.calling.margin import MarginGuard
 from app.calling.routes import router as calling_router
 from app.calling.routes import webhook_router as calling_webhook_router
 from app.calling.service import CallAuthorizationError, CallAuthorizationService
@@ -74,6 +75,7 @@ from app.identity.delivery import (
     NullDeliveryTransport,
     RecordingDeliveryTransport,
 )
+from app.identity.resend import IdentityDeliveryError, ResendIdentityTransport
 from app.identity.service import IdentityError, IdentityService
 from app.ledger.service import LedgerService
 from app.line.routes import router as line_router
@@ -237,11 +239,18 @@ def create_app(
     )
     api.state.hto_service = HTOService(resolved_settings, notification_service, clock)
     api.state.device_token_service = DeviceTokenService(clock)
-    api.state.identity_transport = identity_transport or (
-        RecordingDeliveryTransport()
-        if resolved_settings.app_env == "test"
-        else NullDeliveryTransport()
-    )
+    if identity_transport is None:
+        if resolved_settings.app_env == "test":
+            identity_transport = RecordingDeliveryTransport()
+        elif resolved_settings.app_env == "production" or (
+            resolved_settings.app_env == "staging"
+            and resolved_settings.resend_api_key
+            and resolved_settings.identity_pilot_recipient
+        ):
+            identity_transport = ResendIdentityTransport(resolved_settings)
+        else:
+            identity_transport = NullDeliveryTransport()
+    api.state.identity_transport = identity_transport
     api.state.identity_service = IdentityService(
         transport=api.state.identity_transport,
         clock=clock,
@@ -379,6 +388,9 @@ def create_app(
         supported_countries=frozenset(
             country.upper()
             for country in resolved_settings.calling_supported_destination_countries
+        ),
+        margin_guard=MarginGuard.for_environment(
+            resolved_settings.calling_reviewed_costs_file, resolved_settings.app_env
         ),
         grant_ttl_seconds=resolved_settings.calling_grant_ttl_seconds,
         max_call_seconds=resolved_settings.calling_max_call_seconds,
@@ -524,6 +536,19 @@ def create_app(
             content={
                 "error": exc.code,
                 "message": api_message(request, exc.code),
+                "details": {},
+            },
+        )
+
+    @api.exception_handler(IdentityDeliveryError)
+    async def identity_delivery_error_handler(
+        request: Request, exc: IdentityDeliveryError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": "identity_delivery_unavailable",
+                "message": api_message(request, "identity_delivery_unavailable"),
                 "details": {},
             },
         )

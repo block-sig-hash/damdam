@@ -1,4 +1,47 @@
 {
+  "website": {
+    "title": "DamDam | International calls from your browser",
+    "description": "Preview DamDam, a new way to call mobile and landline numbers abroad from your browser. Request early access for yourself or your team.",
+    "how": "How it works",
+    "teams": "For teams",
+    "faq": "FAQ",
+    "contact": "Get in touch",
+    "status": "Coming soon",
+    "heading": "Call abroad",
+    "highlight": "from your browser.",
+    "introduction": "Reach mobile phones and landlines over the internet. The person you call just picks up their phone.",
+    "access": "Request early access",
+    "accessSubject": "Early access to DamDam",
+    "accessMessage": "I’d like to try DamDam when calling opens. I usually call from … to …",
+    "callPreview": "Call preview",
+    "noCall": "No call was placed. Calling is not live yet. Request early access to try it when available.",
+    "dial": "Dial pad",
+    "preview": "Preview",
+    "clear": "Clear",
+    "delete": "Delete last digit",
+    "hint": "Try the keypad. Calling is not live yet.",
+    "stepsTitle": "How calling will work",
+    "step1": "Open DamDam",
+    "body1": "Sign in on your computer, connect to the internet and allow microphone access when you’re ready to call.",
+    "step2": "Check the rate",
+    "body2": "Enter the country code and phone number. You’ll see whether the destination is available and what the call will cost per minute.",
+    "step3": "Make the call",
+    "body3": "Use prepaid credit to call. The other person answers on their usual phone, with no app or internet connection needed on their end.",
+    "businessTitle": "One calling budget for your team.",
+    "businessText": "When a traveller misses a connection, your agents may need to reach an airline and a hotel in different countries. We’re building a shared calling balance with spending limits and usage reports for each team.",
+    "pilot": "Request a team pilot",
+    "pilotSubject": "DamDam team pilot",
+    "pilotMessage": "I’d like to discuss DamDam for our team. We have … people who call from … to …",
+    "question1": "Can I make a call today?",
+    "answer1": "We’re testing browser calling. You can try the keypad here without sharing a number or enabling your microphone. Email us to request early access.",
+    "question2": "Which countries will I be able to call?",
+    "answer2": "We’ll publish destinations and rates as we confirm them. When you request access, tell us where you’re calling from and which countries you’d like to reach.",
+    "question3": "Do I need an eSIM?",
+    "answer3": "Browser calling is designed to work with your existing internet connection. You won’t need a DamDam eSIM.",
+    "question4": "Will I be able to receive calls?",
+    "answer4": "The first release is for outgoing calls only. For emergency calls, use your regular phone service.",
+    "faqTitle": "Common questions"
+  },
   "common": {
     "language": {
       "label": "Language",
@@ -30,6 +73,8 @@
     "signIn": "Sign in",
     "signInIntro": "Use your approved operator account.",
     "email": "Email address",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
     "password": "Password",
     "signingIn": "Signing in…",
     "signInFailed": "Sign in failed.",
@@ -37,7 +82,7 @@
     "enterpriseSignIn": "Sign in as an organization member",
     "enterpriseSignInIntro": "Use the verified email address attached to your membership.",
     "enterpriseSignInLink": "Sign in to an enterprise or government organization",
-    "sendMemberLink": "Email me a sign-in link",
+    "sendMemberLink": "Email me a sign-in code",
     "sendingMemberLink": "Sending link…",
     "memberLinkSent": "Check your email for your secure sign-in link.",
     "verifyingMemberLink": "Verifying your sign-in link…",
@@ -458,12 +503,12 @@
   },
   "calling": {
     "title": "Calls",
-    "subtitle": "Call any international number from your browser. No eSIM needed.",
+    "subtitle": "Call from your browser",
     "signIn": {
       "heading": "Sign in to call",
       "intro": "Calling uses your personal DamDam account. An operator or staff sign-in does not open this page.",
       "emailLabel": "Email address",
-      "send": "Email me a sign-in link",
+      "send": "Email me a sign-in code",
       "sent": "We sent a sign-in code to that address if an account exists.",
       "codeLabel": "Sign-in code",
       "confirm": "Sign in",
@@ -471,8 +516,8 @@
       "signOut": "Sign out"
     },
     "personal": {
-      "heading": "This is your personal account",
-      "body": "Calls made here are billed to your own DamDam balance. They are not visible to any organization, and no organization pays for them."
+      "heading": "Personal balance",
+      "body": "Only you see these calls. Charges come from your DamDam balance."
     },
     "destination": {
       "label": "Number to call",
@@ -480,18 +525,22 @@
       "clear": "Delete last digit"
     },
     "preview": {
+      "limit": "Call time limit",
+      "minutes": "{minutes} min",
       "heading": "Before you call",
       "rate": "{amount} {currency} per minute",
-      "maximum": "Up to {amount} {currency} for {minutes} minutes",
+      "maximum": "Up to {amount} {currency} for {minutes} min",
       "identity": "They will see {number}",
       "identityUnknown": "We cannot confirm the number they will see",
       "available": "{amount} {currency} available",
       "pricing": "Working out the rate…",
       "unavailable": "No rate for this destination",
       "routeDisabled": "Browser calling is switched off right now. Nothing has been charged.",
-      "notFundable": "Not enough DamDam balance for this call."
+      "notFundable": "Your balance is too low for this call. Try a shorter time limit."
     },
     "action": {
+      "confirmCall": "Confirm call",
+      "cancelCall": "Cancel",
       "call": "Call",
       "hangUp": "Hang up",
       "mute": "Mute",
@@ -518,6 +567,8 @@
       "leaving": "Closing this tab asks us to end the call, but the call is ended by our servers either way."
     },
     "failure": {
+      "stop_pending": "We’re waiting for confirmation that the call ended. Retry to check its status before calling again.",
+      "quote_changed": "The price or time limit changed. Review the new maximum before calling.",
       "calling_unavailable": "Browser calling is not available in this version yet.",
       "sdk_unavailable": "Browser calling is not available in this version yet.",
       "browser_unsupported": "This browser cannot place calls. Try a current Chrome, Edge, Firefox or Safari over a secure connection.",
@@ -527,7 +578,7 @@
       "session_expired": "Your session expired. Sign in again to call.",
       "offline": "You appear to be offline. Nothing has been charged.",
       "not_permitted": "This account cannot place calls.",
-      "insufficient_funds": "Not enough DamDam balance for this call.",
+      "insufficient_funds": "Your balance is too low for this call. Try a shorter time limit.",
       "insufficient_available_balance": "Not enough available balance — some of it is held against another call.",
       "calling_route_disabled": "Browser calling is switched off right now. Nothing has been charged.",
       "attempt_expired": "That call was not started in time. Nothing has been charged.",

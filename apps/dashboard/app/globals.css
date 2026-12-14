@@ -289,3 +289,6 @@ a { color: var(--color-primary-500); font-weight: 700; }
 .gallery-section > h2 { margin: 0; font-size: var(--type-heading-2-size); line-height: var(--type-heading-2-line); }
 .gallery-row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
 .gallery-stack { display: grid; gap: var(--space-4); }
+
+button.password-visibility { justify-self:start; padding: 4px 8px; background:transparent; color:var(--color-primary-700); text-decoration:underline; text-underline-offset:3px }
+button.password-visibility:hover { background:var(--color-primary-100) }

@@ -797,6 +797,15 @@ class CallChargingService:
             return EnforcementOutcome(
                 EnforcementDecision.STOP, "the attempt has already ended"
             )
+        if attempt.stop_requested_at is not None:
+            return EnforcementOutcome(EnforcementDecision.STOP, "stop_requested")
+        if (
+            attempt.answered_at is not None
+            and self.clock()
+            >= attempt.answered_at + timedelta(seconds=attempt.max_seconds)
+        ):
+            # Secondary backstop if the provider fails to honour its own timer.
+            return EnforcementOutcome(EnforcementDecision.STOP, "time_limit")
         reservation = self._reservation(session, attempt)
         if reservation.state is not ReservationState.HELD:
             return EnforcementOutcome(

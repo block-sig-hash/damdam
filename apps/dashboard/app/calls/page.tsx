@@ -1,5 +1,7 @@
 "use client";
 
+import styles from "./calls.module.css";
+import {PhonePad} from "@/components/PhonePad";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
@@ -180,6 +182,8 @@ function CallingArea({
 }) {
   const t = useTranslations("calling");
   const [destination, setDestination] = useState("");
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const [requestedSeconds, setRequestedSeconds] = useState(600);
   const [eligibility, setEligibility] = useState<EligibilityView | null>(null);
   const [pricing, setPricing] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
@@ -242,18 +246,19 @@ function CallingArea({
 
   useEffect(() => {
     if (
-      snapshot?.attemptId &&
-      (snapshot.phase === "ended" || snapshot.phase === "failed")
+      snapshot?.phase === "ended" || snapshot?.phase === "failed"
     ) {
       const timer = window.setTimeout(loadHistory, 0);
       return () => window.clearTimeout(timer);
     }
   }, [loadHistory, snapshot?.attemptId, snapshot?.phase]);
 
+  const refreshQuote = snapshot?.phase === "ended" || snapshot?.phase === "failed";
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (!destination.startsWith("+") || destination.length < 7) {
+        setPricing(false);
         setEligibility(null);
         setEligibilityError(null);
         return;
@@ -265,7 +270,7 @@ function CallingArea({
     }, 0);
 
     function priceDestination() {
-      getEligibility({ destination, currency: CURRENCY })
+      getEligibility({ destination, currency: CURRENCY, requestedSeconds })
         .then((view) => {
           if (!cancelled) setEligibility(view);
         })
@@ -284,7 +289,7 @@ function CallingArea({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [destination]);
+  }, [destination, requestedSeconds, refreshQuote]);
 
   const live =
     snapshot !== null &&
@@ -315,13 +320,13 @@ function CallingArea({
 
   return (
     <main className="dashboard-shell">
-      <section className="manifest-card wide-card">
-        <div className="page-heading">
+      <section className={`manifest-card wide-card ${styles.panel}`}>
+        <div className={`page-heading ${styles.heading}`}>
           <div>
             <p className="eyebrow">{t("title")}</p>
             <h1>{t("subtitle")}</h1>
           </div>
-          <div>
+          <div className={styles.actions}>
             <LocaleSwitcher />
             <button
               type="button"
@@ -341,7 +346,7 @@ function CallingArea({
         </div>
 
         {/* Who pays, stated before the call rather than discovered after it. */}
-        <section data-testid="calls-personal">
+        <section className={styles.personal} data-testid="calls-personal">
           <h2>{t("personal.heading")}</h2>
           <p>{t("personal.body")}</p>
         </section>
@@ -355,6 +360,12 @@ function CallingArea({
                 ? t("preview.identity", { number: snapshot.identityE164 })
                 : t("preview.identityUnknown")}
             </p>
+            {snapshot.maxChargeAmount && snapshot.currency && snapshot.maxSeconds && (
+              <p>{t("preview.maximum", {
+                amount: snapshot.maxChargeAmount, currency: snapshot.currency,
+                minutes: snapshot.maxSeconds / 60,
+              })}</p>
+            )}
             <p>{t("elapsed.estimate")}</p>
             <p data-testid="calls-unload-note">{t("unsupported.leaving")}</p>
             <div>
@@ -381,7 +392,7 @@ function CallingArea({
                 {t("action.hangUp")}
               </button>
             </div>
-            <div role="group" aria-label={t("action.keypad")}>
+            <div className={styles.keypad} role="group" aria-label={t("action.keypad")}>
               {DIGITS.map((digit) => (
                 <button
                   key={digit}
@@ -397,99 +408,102 @@ function CallingArea({
             </div>
           </section>
         ) : (
-          <section data-testid="calls-setup">
-            <label htmlFor="calls-destination">{t("destination.label")}</label>
-            <input
-              id="calls-destination"
-              data-testid="calls-destination"
-              inputMode="tel"
-              placeholder={t("destination.hint")}
-              value={destination}
-              onChange={(event) => setDestination(event.target.value)}
-            />
-            <div role="group" aria-label={t("action.keypad")}>
-              {DIGITS.map((digit) => (
-                <button
-                  key={digit}
-                  type="button"
-                  data-testid={`calls-digit-${digit}`}
-                  onClick={() =>
-                    setDestination((current) =>
-                      current === "" ? `+${digit}` : `${current}${digit}`,
-                    )
-                  }
-                >
-                  {digit}
-                </button>
-              ))}
-              <button
-                type="button"
-                data-testid="calls-backspace"
-                onClick={() => setDestination((current) => current.slice(0, -1))}
+          <section className={styles.setup} data-testid="calls-setup">
+            <PhonePad value={destination} onChange={setDestination} disabled={!callable}
+              onCall={() => confirmation.current?.showModal()} />
+            <div className={styles.summary}>
+              <label htmlFor="calls-duration">{t("preview.limit")}</label>
+              <select
+                id="calls-duration"
+                data-testid="calls-duration"
+                value={requestedSeconds}
+                onChange={(event) => {
+                  setEligibility(null);
+                  setRequestedSeconds(Number(event.target.value));
+                }}
               >
-                {t("destination.clear")}
-              </button>
-            </div>
+                {[1, 3, 5, 10, 15, 30, 60].map(minutes => (
+                  <option key={minutes} value={minutes * 60}>
+                    {t("preview.minutes", { minutes })}
+                  </option>
+                ))}
+              </select>
+              <section className={styles.preview} data-testid="calls-preview" aria-live="polite">
+                <h2>{t("preview.heading")}</h2>
+                {pricing ? (
+                  <p>{t("preview.pricing")}</p>
+                ) : eligibilityError ? (
+                  <p data-testid="calls-preview-error">{t("preview.unavailable")}</p>
+                ) : eligibility ? (
+                  <>
+                    <p data-testid="calls-rate">
+                      {t("preview.rate", {
+                        amount: eligibility.rate_per_minute_amount,
+                        currency: eligibility.currency,
+                      })}
+                    </p>
+                    <p>
+                      {t("preview.maximum", {
+                        amount: eligibility.max_charge_amount,
+                        currency: eligibility.currency,
+                        minutes: eligibility.max_seconds / 60,
+                      })}
+                    </p>
+                    <p data-testid="calls-identity">
+                      {t("preview.identity", { number: eligibility.identity_e164 })}
+                    </p>
+                    <p>
+                      {t("preview.available", {
+                        amount: eligibility.available_amount,
+                        currency: eligibility.currency,
+                      })}
+                    </p>
+                    {!eligibility.route_enabled ? (
+                      <p data-testid="calls-route-disabled">{t("preview.routeDisabled")}</p>
+                    ) : null}
+                    {eligibility.route_enabled && !eligibility.fundable ? (
+                      <p role="status" data-testid="calls-not-fundable">{t("preview.notFundable")}</p>
+                    ) : null}
+                  </>
+                ) : (
+                  <p>{t("destination.hint")}</p>
+                )}
+              </section>
 
-            <section data-testid="calls-preview">
-              <h2>{t("preview.heading")}</h2>
-              {pricing ? (
-                <p>{t("preview.pricing")}</p>
-              ) : eligibilityError ? (
-                <p data-testid="calls-preview-error">{t("preview.unavailable")}</p>
-              ) : eligibility ? (
-                <>
-                  <p data-testid="calls-rate">
-                    {t("preview.rate", {
-                      amount: eligibility.rate_per_minute_amount,
-                      currency: eligibility.currency,
-                    })}
-                  </p>
-                  <p>
-                    {t("preview.maximum", {
+              <dialog ref={confirmation} className={styles.confirm} data-testid="calls-confirmation"
+                aria-labelledby="confirm-call-title">
+                <h2 id="confirm-call-title">{t("action.confirmCall")}</h2>
+                {eligibility && (
+                  <>
+                    <p dir="ltr"><strong>{eligibility.destination_e164}</strong></p>
+                    <p>{t("preview.maximum", {
                       amount: eligibility.max_charge_amount,
                       currency: eligibility.currency,
-                      minutes: Math.max(1, Math.floor(eligibility.max_seconds / 60)),
-                    })}
-                  </p>
-                  <p data-testid="calls-identity">
-                    {t("preview.identity", { number: eligibility.identity_e164 })}
-                  </p>
-                  <p>
-                    {t("preview.available", {
-                      amount: eligibility.available_amount,
-                      currency: eligibility.currency,
-                    })}
-                  </p>
-                  {!eligibility.route_enabled ? (
-                    <p data-testid="calls-route-disabled">{t("preview.routeDisabled")}</p>
-                  ) : null}
-                  {eligibility.route_enabled && !eligibility.fundable ? (
-                    <p data-testid="calls-not-fundable">{t("preview.notFundable")}</p>
-                  ) : null}
-                </>
-              ) : (
-                <p>{t("destination.hint")}</p>
-              )}
-            </section>
-
-            <button
-              type="button"
-              data-testid="calls-place"
-              disabled={!callable}
-              onClick={() => {
-                callRef.current?.place(destination).catch(() => undefined);
-              }}
-            >
-              {t("action.call")}
-            </button>
+                      minutes: eligibility.max_seconds / 60,
+                    })}</p>
+                  </>
+                )}
+                <div>
+                  <button type="button" onClick={() => confirmation.current?.close()}>
+                    {t("action.cancelCall")}
+                  </button>
+                  <button type="button" disabled={!callable} onClick={() => {
+                    if (!eligibility || !callable) return;
+                    confirmation.current?.close();
+                    callRef.current?.place(
+                      destination, eligibility.max_seconds, eligibility.max_charge_amount,
+                    ).catch(() => undefined);
+                  }}>{t("action.call")}</button>
+                </div>
+              </dialog>
+            </div>
           </section>
         )}
 
         {failureCode ? (
           <section data-testid="calls-failure" role="alert">
             <p>{messageFor(t, failureCode)}</p>
-            <button
+            {snapshot?.attemptId && <button
               type="button"
               data-testid="calls-retry"
               onClick={() => {
@@ -497,11 +511,11 @@ function CallingArea({
               }}
             >
               {t("action.retry")}
-            </button>
+            </button>}
           </section>
         ) : null}
 
-        <section data-testid="calls-history">
+        <section className={styles.history} data-testid="calls-history">
           <h2>{t("history.heading")}</h2>
           {historyError ? (
             <p>{t("history.error")}</p>
