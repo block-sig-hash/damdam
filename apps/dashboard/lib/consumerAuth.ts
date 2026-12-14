@@ -34,7 +34,9 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     method: "POST",
     headers: { "Content-Type": "application/json", ...localeHeader() },
     body: JSON.stringify(body),
-    credentials: "omit",
+    // The private gateway checks its own cookie before the API sees this request.
+    credentials: "same-origin",
+    redirect: "error",
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as {

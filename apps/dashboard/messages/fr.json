@@ -510,12 +510,14 @@
       "emailLabel": "Adresse e-mail",
       "send": "Recevoir un code par e-mail",
       "sent": "Nous avons envoyé un code de connexion à cette adresse si un compte existe.",
+      "connectionFailed": "Connexion à DamDam impossible. Vérifiez votre connexion, rechargez la page et reconnectez-vous si nécessaire.",
       "codeLabel": "Code de connexion",
       "confirm": "Se connecter",
       "failed": "Ce code de connexion n'a pas fonctionné. Demandez-en un nouveau.",
       "signOut": "Se déconnecter"
     },
     "personal": {
+      "testAudio": "Tester le haut-parleur et le micro",
       "heading": "Solde personnel",
       "body": "Vous seul voyez ces appels. Leur coût est déduit de votre solde DamDam."
     },

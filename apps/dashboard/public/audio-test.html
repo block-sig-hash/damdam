@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>DamDam · Audio check</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 24px 16px 40px;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        background:
+          radial-gradient(ellipse at 16% 13%, #b6ebd9, transparent 50%), #e4f4ef;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        color: #102f34;
+      }
+      main {
+        max-width: 445px;
+        width: 100%;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0 6px 17px;
+      }
+      strong {
+        font-size: 22px;
+        letter-spacing: -1px;
+      }
+      a {
+        color: #075d59;
+        font-weight: 650;
+      }
+      section {
+        background:
+          radial-gradient(ellipse at top left, #20726c, transparent 65%),
+          linear-gradient(145deg, #0d363e, #0b2433);
+        border-radius: 28px;
+        padding: clamp(20px, 5vw, 34px);
+        color: white;
+        border: 1px solid #fff9;
+        box-shadow:
+          inset 1px 1px 1px #fff5,
+          0 24px 50px -28px #05253588;
+      }
+      h1 {
+        letter-spacing: -0.04em;
+        font-size: 32px;
+        margin: 8px 0 6px;
+      }
+      p {
+        margin: 0;
+        color: #d4eeeb;
+      }
+      small {
+        letter-spacing: 0.14em;
+        font-weight: 700;
+        font-size: 11px;
+        color: #9cffe0;
+      }
+      button {
+        width: 100%;
+        min-height: 48px;
+        border-radius: 28px;
+        font: inherit;
+        font-weight: 700;
+        color: white;
+        background: linear-gradient(160deg, #ffffff1f, #ffffff0b);
+        border: 1px solid #c0ffea6b;
+        cursor: pointer;
+        box-shadow: inset 0 1px #ffffff26;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #e79024;
+        outline-offset: 3px;
+      }
+      button:enabled:hover {
+        filter: brightness(1.16);
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      button[hidden] {
+        display: none;
+      }
+      #ring {
+        margin: 20px 0 0;
+      }
+      #start {
+        background: #3ae4a6;
+        color: #092832;
+      }
+      #stop {
+        background: #feccd0;
+        color: #64182d;
+      }
+      #controls {
+        display: flex;
+        gap: 10px;
+      }
+      .meter {
+        display: flex;
+        gap: 4px;
+        height: 70px;
+        align-items: center;
+        margin-top: 16px;
+      }
+      .meter i {
+        flex: 1;
+        background: #a5d4ce44;
+        border-radius: 10px;
+        height: 15px;
+      }
+      .meter i:nth-child(3n) {
+        height: 30px;
+      }
+      .meter i:nth-child(4n) {
+        height: 42px;
+      }
+      .meter i.active {
+        background: #49efba;
+      }
+      #message {
+        min-height: 3.5em;
+        margin: 8px 0 14px;
+        font-size: 15px;
+      }
+      footer {
+        padding: 18px 12px;
+        font-size: 14px;
+        color: #305655;
+      }
+      #language {
+        font-weight: 500;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong>DamDam</strong><a href="/calls" id="back">Back to dialer</a>
+      </header>
+      <section>
+        <small id="label">PRIVATE PILOT</small>
+        <h1 id="heading">Check your audio</h1>
+        <p id="intro">
+          Play a short ringtone, then test your microphone. Speak and watch the
+          bars move.
+        </p>
+        <button id="ring">Play ringtone</button>
+        <div class="meter" aria-hidden="true"></div>
+        <p role="status" id="message">Your microphone is off.</p>
+        <div id="controls">
+          <button id="start">Test microphone</button
+          ><button hidden id="mute">Mute</button
+          ><button hidden id="stop">End test</button>
+        </div>
+      </section>
+      <footer id="note">
+        No phone call, recording or charge. Audio stays in this tab. The test
+        stops after 30 seconds or when you leave the page.
+      </footer>
+    </main>
+    <script>
+      "use strict";
+      const $ = (s) => document.querySelector(s),
+        fr = navigator.language.startsWith("fr"),
+        t = (en, f) => (fr ? f : en);
+      const mic = $("#start"),
+        mute = $("#mute"),
+        stop = $("#stop"),
+        ring = $("#ring"),
+        msg = $("#message");
+      if (fr) {
+        document.documentElement.lang = "fr";
+        document.title = "DamDam · Test audio";
+        for (const [id, copy] of Object.entries({
+          back: "Retour au clavier",
+          label: "PILOTE PRIVÉ",
+          heading: "Testez votre audio",
+          intro:
+            "Écoutez la sonnerie, puis testez le micro. Parlez et regardez les barres bouger.",
+          ring: "Écouter la sonnerie",
+          message: "Le micro est désactivé.",
+          start: "Tester le micro",
+          mute: "Couper le micro",
+          stop: "Terminer",
+          note: "Aucun appel, enregistrement ou frais. Le son reste dans cet onglet. Le test s’arrête après 30 secondes ou lorsque vous quittez la page.",
+        }))
+          $("#" + id).textContent = copy;
+      }
+      const bars = Array.from({ length: 25 }, () =>
+        $(".meter").appendChild(document.createElement("i")),
+      );
+      let session, player;
+      function stopTone() {
+        if (player) player.close().catch(() => {});
+        player = null;
+        ring.disabled = !!session;
+      }
+      ring.onclick = async () => {
+        stopTone();
+        ring.disabled = true;
+        try {
+          const audio = (player = new AudioContext());
+          await audio.resume();
+          if (player !== audio) return;
+          for (const delay of [0, 0.46])
+            for (const freq of [440, 480]) {
+              const o = audio.createOscillator(),
+                g = audio.createGain(),
+                at = audio.currentTime + delay;
+              o.frequency.value = freq;
+              g.gain.setValueAtTime(0, at);
+              g.gain.linearRampToValueAtTime(0.055, at + 0.02);
+              g.gain.setValueAtTime(0.055, at + 0.23);
+              g.gain.linearRampToValueAtTime(0, at + 0.26);
+              o.connect(g).connect(audio.destination);
+              o.start(at);
+              o.stop(at + 0.27);
+            }
+          setTimeout(() => {
+            if (player === audio) stopTone();
+          }, 900);
+        } catch {
+          stopTone();
+          msg.textContent = t(
+            "Audio unavailable. Check your output device.",
+            "Son indisponible. Vérifiez la sortie audio.",
+          );
+        }
+      };
+      function finish(message) {
+        const s = session;
+        session = null;
+        if (s) {
+          clearTimeout(s.timer);
+          cancelAnimationFrame(s.frame);
+          s.input?.getTracks().forEach((a) => a.stop());
+          if (s.playout) {
+            s.playout.pause();
+            s.playout.srcObject = null;
+          }
+          s.sender?.close();
+          s.receiver?.close();
+          s.ctx?.close().catch(() => {});
+        }
+        bars.forEach((b) => b.classList.remove("active"));
+        mic.hidden = false;
+        mute.hidden = stop.hidden = true;
+        ring.disabled = false;
+        mute.disabled = false;
+        mute.textContent = t("Mute", "Couper le micro");
+        mute.setAttribute("aria-pressed", "false");
+        msg.textContent = message;
+      }
+      function end() {
+        stopTone();
+        finish(
+          t("Test ended. Microphone off.", "Test terminé. Micro désactivé."),
+        );
+      }
+      stop.onclick = end;
+      mute.onclick = () => {
+        const s = session;
+        if (!s?.input) return;
+        const track = s.input.getAudioTracks()[0];
+        track.enabled = !track.enabled;
+        mute.setAttribute("aria-pressed", String(!track.enabled));
+        mute.textContent = track.enabled
+          ? t("Mute", "Couper le micro")
+          : t("Unmute", "Réactiver");
+        msg.textContent = track.enabled
+          ? t("Speak into the microphone.", "Parlez dans le micro.")
+          : t("Muted.", "Micro coupé.");
+        s.heard = false;
+      };
+      mic.onclick = async () => {
+        if (session) return;
+        stopTone();
+        const s = (session = { heard: false });
+        mic.hidden = true;
+        mute.hidden = stop.hidden = false;
+        mute.disabled = ring.disabled = true;
+        msg.textContent = t(
+          "Allow microphone access for this test.",
+          "Autorisez le micro pour ce test.",
+        );
+        s.timer = setTimeout(end, 30000);
+        try {
+          s.ctx = new AudioContext();
+          await s.ctx.resume();
+          if (session !== s) return;
+          const input = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: false,
+          });
+          if (session !== s) {
+            input.getTracks().forEach((a) => a.stop());
+            return;
+          }
+          s.input = input;
+          const track = input.getAudioTracks()[0];
+          track.onended = () => {
+            if (session === s) end();
+          };
+          const a = (s.sender = new RTCPeerConnection({ iceServers: [] })),
+            b = (s.receiver = new RTCPeerConnection({ iceServers: [] }));
+          const fail = () => {
+            if (session === s)
+              finish(
+                t(
+                  "Audio link failed. Retry in a current browser.",
+                  "Connexion audio impossible. Réessayez.",
+                ),
+              );
+          };
+          for (const [from, to] of [
+            [a, b],
+            [b, a],
+          ]) {
+            const queue = [];
+            from.onicecandidate = ({ candidate }) => {
+              if (!candidate || session !== s) return;
+              if (to.remoteDescription)
+                to.addIceCandidate(candidate).catch(fail);
+              else queue.push(candidate);
+            };
+            to.onsignalingstatechange = () => {
+              if (to.remoteDescription)
+                for (const c of queue.splice(0))
+                  to.addIceCandidate(c).catch(fail);
+            };
+            from.onconnectionstatechange = () => {
+              if (from.connectionState === "failed") fail();
+            };
+          }
+          b.ontrack = (e) => {
+            if (s !== session) return;
+            s.playout = new Audio();
+            s.playout.muted = true;
+            s.playout.srcObject = e.streams[0];
+            s.playout.play().catch(fail);
+            s.source = s.ctx.createMediaStreamSource(e.streams[0]);
+            const meter = s.ctx.createAnalyser();
+            meter.fftSize = 512;
+            s.source.connect(meter);
+            const sink = s.ctx.createGain();
+            sink.gain.value = 0;
+            meter.connect(sink).connect(s.ctx.destination);
+            const data = new Float32Array(meter.fftSize);
+            let peak = 0;
+            function draw() {
+              if (session !== s) return;
+              meter.getFloatTimeDomainData(data);
+              peak = track.enabled
+                ? Math.max(peak * 0.85, Math.max(...data.map(Math.abs)))
+                : 0;
+              bars.forEach((bar, i) =>
+                bar.classList.toggle(
+                  "active",
+                  peak > 0.003 && i < Math.min(25, Math.sqrt(peak) * 42),
+                ),
+              );
+              if (peak > 0.012 && !s.heard && track.enabled) {
+                s.heard = true;
+                msg.textContent = t(
+                  "Microphone signal received through WebRTC.",
+                  "Signal du micro reçu via WebRTC.",
+                );
+              }
+              s.frame = requestAnimationFrame(draw);
+            }
+            draw();
+          };
+          a.addTrack(track, input);
+          await a.setLocalDescription(await a.createOffer());
+          await b.setRemoteDescription(a.localDescription);
+          await b.setLocalDescription(await b.createAnswer());
+          await a.setRemoteDescription(b.localDescription);
+          if (session === s) {
+            mute.disabled = false;
+            if (!s.heard)
+              msg.textContent = t(
+                "Speak into the microphone.",
+                "Parlez dans le micro.",
+              );
+          }
+        } catch (e) {
+          if (session === s)
+            finish(
+              e.name === "NotAllowedError"
+                ? t(
+                    "Microphone blocked. Allow it in site settings and try again.",
+                    "Micro bloqué. Autorisez-le dans les réglages du site.",
+                  )
+                : t(
+                    "Could not start audio. Check your microphone and browser.",
+                    "Vérifiez votre micro et votre navigateur.",
+                  ),
+            );
+        }
+      };
+      window.addEventListener("pagehide", end);
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) end();
+      });
+    </script>
+  </body>
+</html>

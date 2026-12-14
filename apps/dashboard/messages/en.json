@@ -510,12 +510,14 @@
       "emailLabel": "Email address",
       "send": "Email me a sign-in code",
       "sent": "We sent a sign-in code to that address if an account exists.",
+      "connectionFailed": "Could not reach DamDam. Check your connection, reload this page and sign in again if prompted.",
       "codeLabel": "Sign-in code",
       "confirm": "Sign in",
       "failed": "That sign-in code did not work. Request a new one.",
       "signOut": "Sign out"
     },
     "personal": {
+      "testAudio": "Test your speaker and microphone",
       "heading": "Personal balance",
       "body": "Only you see these calls. Charges come from your DamDam balance."
     },
