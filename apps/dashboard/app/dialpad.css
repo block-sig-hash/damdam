@@ -1,17 +1,23 @@
-/* One layout for the signed-in dialer and public preview, including dark keys in light mode. */
+/* One layout for the signed-in dialer and public preview, with a dark translucent surface for both themes. */
 .pad.dd-dial {
   container-type: inline-size;
   position: relative;
   align-self: start;
   justify-self: center;
   color-scheme: dark;
-  background: #181819;
+  background:
+    radial-gradient(ellipse at 0% 0%, #71ffe92e, transparent 48%),
+    radial-gradient(ellipse at 100% 92%, #16d7bc38, transparent 43%),
+    linear-gradient(145deg, #073d40d9, #061f30e8 56%, #06383de0);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
+  backdrop-filter: blur(24px) saturate(155%);
+  border: 1px solid #defffd91;
   color: #fff;
   width: min(100%, 472px);
   min-width: 0;
   padding: clamp(20px, 3vw, 36px) clamp(16px, 7%, 36px) clamp(23px, 3vw, 40px);
-  border-radius: 22px;
-  box-shadow: 0 22px 60px -24px #0a332f55;
+  border-radius: 29px;
+  box-shadow: inset 1px 1px 1px #fff6, inset -1px -1px 1px #92fff54a, 0 22px 56px -22px #052d3e66;
   text-align: center;
   font-family: Arial, Helvetica, sans-serif;
   line-height: 1.2;
@@ -36,7 +42,7 @@
   letter-spacing: normal;
   text-transform: none;
 }
-.dd-dial input::placeholder { color: #abaeb4; opacity: 1; }
+.dd-dial input::placeholder { color: #d7eeef; opacity: 1; }
 .pad.dd-dial :is(input, button):focus-visible { outline: 2px solid #57e5ae; outline-offset: 2px; }
 .dd-top { position: relative; width: min(100%, 360px); margin-inline: auto; z-index: 2; }
 .dd-phone { display: flex; align-items: center; gap: clamp(7px, 4cqi, 17px); }
@@ -46,7 +52,7 @@
   line-height: 1.15;
 }
 .dd-dial #country { gap: clamp(4px, 1.7cqi, 8px); flex: none; white-space: nowrap; }
-.dd-dial #country:hover { background: #2b3031; }
+.dd-dial #country:hover { background: #a2fff21f; }
 .dd-dial #country[aria-expanded=true] svg { transform: rotate(180deg); }
 .dd-dial #digits { flex: 1; width: 0; caret-color: #22d98c; }
 .dd-dial #digits:not(:placeholder-shown) { font-size: clamp(16px, 5.4cqi, 23px); }
@@ -88,7 +94,9 @@
   width: var(--key);
   height: var(--key);
   border-radius: 50%;
-  background: #2c2c2e;
+  background: linear-gradient(152deg, #e2ffff38, #d0fffc0d 53%, #b7fffc21);
+  box-shadow: inset 0 1px 1px #f1ffff87, inset 0 -1px 1px #a3fff84d, 0 5px 12px #00152430;
+  border: 1px solid #cefffc22;
   flex-direction: column;
   font-size: clamp(25px, 10.5cqi, 39px);
   line-height: 1;
@@ -103,16 +111,16 @@
   font-size: clamp(15px, 4.7cqi, 19px);
   font-weight: 600;
 }
-.dd-dial .dd-actions > .dd-call { color: #071d18; background: #23da90; }
+.dd-dial .dd-actions > .dd-call { color: #071d18; background: linear-gradient(150deg, #71ffd1, #21d993 60%, #17ca94); box-shadow: inset 0 2px 2px #fff9, 0 5px 20px #0beba541; }
 .dd-dial .dd-actions > .dd-call:disabled { color: #193f35; background: #86b6a2; cursor: not-allowed; }
-.dd-dial :is(.dd-actions,.dd-keys) > button:enabled:hover { background: #414145; }
+.dd-dial :is(.dd-actions,.dd-keys) > button:enabled:hover { background: #cefff634; }
 .dd-dial .dd-actions > .dd-call:enabled:hover { background: #56edb0; }
 .dd-dial :is(.dd-actions,.dd-keys) > button:enabled:active { transform: scale(.92); }
 .dd-dial #countries, .dd-dial #number-menu {
   position: absolute;
   inset: 100% 0 auto;
   border: 1px solid #4a5564;
-  background: #1f2937;
+  background: #0d2935f7;
   border-radius: 10px;
   overflow: hidden;
   box-shadow: 0 15px 35px #0007;
@@ -149,11 +157,20 @@
 }
 .dd-dial .country-item span:nth-child(2) { overflow-wrap: anywhere; }
 .dd-dial .country-item span:last-child { margin-left: auto; color: #afc1d6; white-space: nowrap; font-size: .94em; }
-.dd-dial .country-item[aria-pressed=true] { background: #203c41; }
+.dd-dial .country-item[aria-pressed=true] { background: #165052; }
 .dd-dial .country-item:hover, .dd-dial #number-menu button:enabled:hover { background: #34485a; }
 .dd-dial #country-list button:focus-visible, .dd-dial #number-menu button:focus-visible { outline-offset: -3px; }
 .dd-dial #number-menu { inset: auto auto 100% 0; width: min(100%, 214px); }
 .dd-dial #number-menu button:disabled { color: #a5b0bf; background: none; opacity: 1; cursor: default; }
+@media (min-width: 780px) {
+  .pad.dd-dial { width: min(100%, 394px); padding: 24px clamp(18px, 6%, 34px) 29px; }
+  .dd-keys, .dd-actions { --key: clamp(54px, 21cqi, 69px); --gap: clamp(10px, 4.3cqi, 15px); }
+  .dd-dial .dd-keys button { font-size: clamp(26px, 9.7cqi, 33px); }
+  .dd-dial #hint { margin-block: 12px 22px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .pad.dd-dial { background: #103643; backdrop-filter: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .dd-dial .dd-keys button, .dd-dial .dd-actions > button { transition: none; }
 }
