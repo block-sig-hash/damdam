@@ -956,3 +956,66 @@ def test_renewal_cuts_off_both_legs_at_authorized_duration(
     assert (
         session.get(Reservation, attempt.reservation_id).state is ReservationState.HELD
     )
+
+
+@pytest.mark.parametrize("budget", [5, 65])
+def test_delayed_answer_deadline_survives_restart_without_minute_rounding(
+    session, adapter, authorization, clock, budget
+):
+    from app.worker import _resolve_deadline
+
+    charging = CallChargingService(authorization.ledger, clock=clock)
+    lifecycle = CallLifecycleService(
+        adapter, authorization, clock=clock, charging=charging
+    )
+    _, attempt = _attempt(session, authorization, clock)
+    attempt.max_seconds = budget
+    session.add(attempt)
+    session.commit()
+    adapter.parsed = _event(attempt, "call.initiated")
+    lifecycle.ingest(session, b"{}", {})
+    clock.advance(seconds=3)
+    answer = clock()
+    clock.advance(seconds=2)
+    adapter.parsed = _event(
+        attempt, "call.answered", control_id="dest-1", occurred_at=answer
+    )
+    lifecycle.ingest(session, b"{}", {})
+    session.commit()
+
+    # A different session and charging service recover the durable deadline.
+    with Session(session.get_bind()) as worker:
+        recovered = CallChargingService(authorization.ledger, clock=clock)
+        clock.advance(seconds=budget - 3)
+        for due in recovered.claim_due(worker):
+            _resolve_deadline(worker, recovered, lifecycle, due)
+            worker.commit()
+        assert not adapter.hangups
+        clock.advance(seconds=1)
+        (due,) = recovered.claim_due(worker)
+        _resolve_deadline(worker, recovered, lifecycle, due)
+        worker.commit()
+    assert sorted(adapter.hangups) == ["client-1", "dest-1"]
+    session.refresh(attempt)
+    assert attempt.stop_requested_at == answer + timedelta(seconds=budget)
+
+
+def test_answer_received_after_budget_does_not_bridge(
+    session, adapter, authorization, clock
+):
+    charging = CallChargingService(authorization.ledger, clock=clock)
+    lifecycle = CallLifecycleService(
+        adapter, authorization, clock=clock, charging=charging
+    )
+    _, attempt = _attempt(session, authorization, clock)
+    adapter.parsed = _event(attempt, "call.initiated")
+    lifecycle.ingest(session, b"{}", {})
+    answered = clock()
+    clock.advance(seconds=attempt.max_seconds + 1)
+    adapter.parsed = _event(
+        attempt, "call.answered", control_id="dest-1", occurred_at=answered
+    )
+    lifecycle.ingest(session, b"{}", {})
+    assert not adapter.bridged
+    assert sorted(adapter.hangups) == ["client-1", "dest-1"]
+    assert attempt.stop_requested_at is not None

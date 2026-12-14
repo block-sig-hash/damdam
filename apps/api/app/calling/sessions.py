@@ -123,6 +123,22 @@ class ClientSessionService:
             session.commit()
             raise ClientSessionError("session_outcome_unknown")
         self._check_rate(credential)
+        expired = None
+        if (
+            credential is not None
+            and credential.state is CredentialState.ACTIVE
+            and credential.expires_at is not None
+            and _aware(credential.expires_at) <= now
+        ):
+            # Preserve the old binding for existing grants and their events.
+            # Release the unique device slot under the same advisory lock.
+            expired = credential
+            expired.state = CredentialState.REVOKED
+            expired.revoked_at = now
+            expired.revoked_reason = "provider credential expired"
+            session.add(expired)
+            session.flush()
+            credential = None
         if credential is None:
             credential = CallingClientCredential(
                 user_id=user.id,
@@ -132,6 +148,9 @@ class ClientSessionService:
                 state=CredentialState.PROVISIONING,
                 created_at=now,
             )
+            if expired is not None:
+                credential.sessions_issued = expired.sessions_issued
+                credential.last_session_issued_at = expired.last_session_issued_at
             session.add(credential)
         credential.issuance_reference = uuid4()
         credential.issuance_dispatched_at = now

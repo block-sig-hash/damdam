@@ -70,6 +70,7 @@ def settings(public_key_b64) -> Settings:
         otp_provider_secondary="twilio",
         telnyx_api_key="test-key",
         telnyx_connection_id="conn-1",
+        telnyx_call_control_application_id="voice-app-1",
         telnyx_public_key=public_key_b64,
         telnyx_webhook_tolerance_seconds=300,
         calling_live_routes_enabled=True,
@@ -189,7 +190,7 @@ class TestClientStateIsTolerant:
         assert _decode_client_state(value) == {}
 
 
-@pytest.mark.parametrize("application_id", ["", "voice-app-1"])
+@pytest.mark.parametrize("application_id", ["voice-app-1", "voice-app-2"])
 def test_browser_credentials_and_server_dial_use_their_own_connections(
     settings, application_id
 ):
@@ -207,7 +208,7 @@ def test_browser_credentials_and_server_dial_use_their_own_connections(
             data = {
                 "id": "device-1",
                 "sip_username": "device-user",
-                "expires_at": "2026-09-13T12:00:00Z",
+                "expires_at": "2026-09-12T12:30:00Z",
             }
         else:
             data = {"call_control_id": "ctrl-9"}
@@ -217,7 +218,7 @@ def test_browser_credentials_and_server_dial_use_their_own_connections(
     session = adapter.issue_client_session(
         operation_reference=uuid4(), device_label="web"
     )
-    adapter.create_destination_leg(
+    leg = adapter.create_destination_leg(
         operation_reference=uuid4(),
         destination="+2348031234567",
         identity="+2347000000001",
@@ -225,10 +226,11 @@ def test_browser_credentials_and_server_dial_use_their_own_connections(
         correlation="abc",
     )
 
+    assert leg.connection_id == application_id
     assert session.provider_connection_id == "conn-1"
     assert requests == {
         "/v2/telephony_credentials": "conn-1",
-        "/v2/calls": application_id or "conn-1",
+        "/v2/calls": application_id,
     }
 
 
@@ -286,7 +288,7 @@ class TestOutcomeClassification:
             )
         assert excinfo.value.code == "provider_rejected"
 
-    def test_the_time_limit_is_clamped_to_the_documented_maximum(
+    def test_the_time_limit_obeys_both_local_ceilings(
         self, adapter, monkeypatch
     ):
         sent: dict = {}
@@ -308,6 +310,12 @@ class TestOutcomeClassification:
             correlation="abc",
         )
 
+        assert sent["time_limit_secs"] == adapter.settings.calling_max_call_seconds
+        adapter.settings.calling_max_call_seconds = 50000
+        adapter.create_destination_leg(
+            operation_reference=uuid4(), destination="+2348031234567",
+            identity="+2347000000001", time_limit_seconds=999999, correlation="abc",
+        )
         assert sent["time_limit_secs"] == 14400
 
     def test_reconciliation_admits_it_cannot_answer(self, adapter):
@@ -394,3 +402,125 @@ class TestRedaction:
             "sip_password": "<redacted>",
             "to": "+234803",
         }
+
+
+@pytest.mark.parametrize("application_id", ["", "  ", "conn-1", " conn-1 "])
+def test_dial_requires_separate_server_application(settings, application_id):
+    config = settings.model_dump()
+    config["telnyx_call_control_application_id"] = application_id
+    with pytest.raises(ValueError, match="TELNYX_CALL_CONTROL_APPLICATION_ID"):
+        Settings.model_validate(config)
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1.25, 1, 29])
+def test_invalid_call_budget_never_reaches_provider(settings, limit):
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid budget reached the network")
+
+    adapter = TelnyxCallingAdapter(settings, clock=Clock(), transport=forbidden)
+    with pytest.raises(CallingError, match="invalid_call_duration"):
+        adapter.create_destination_leg(
+            operation_reference=uuid4(),
+            destination="+2348031234567",
+            identity="+2347000000001",
+            time_limit_seconds=limit,
+            correlation="abc",
+        )
+
+
+def test_expiry_is_bounded_before_any_device_token_is_requested(settings):
+    calls = []
+
+    def transport(method, url, **kwargs):
+        calls.append(method)
+        if method == "DELETE":
+            return httpx.Response(200, json={})
+        assert url.endswith("/telephony_credentials")
+        expiry = datetime.fromisoformat(kwargs["json"]["expires_at"])
+        assert NOW < expiry <= NOW + timedelta(hours=1)
+        return httpx.Response(
+            201,
+            json={
+                "data": {
+                    "id": "orphan",
+                    "sip_username": "test",
+                    "expires_at": "not-a-time",
+                }
+            },
+        )
+
+    adapter = TelnyxCallingAdapter(settings, clock=Clock(), transport=transport)
+    with pytest.raises(CallingError) as exc:
+        adapter.issue_client_session(operation_reference=uuid4(), device_label="web")
+    assert exc.value.code == "credential_expiry_unknown"
+    assert calls == ["POST", "DELETE"]
+
+
+@pytest.mark.parametrize(
+    "expiry", [NOW, NOW - timedelta(minutes=1), NOW.replace(tzinfo=None)]
+)
+def test_reject_stale_or_ambiguous_device_credential(settings, expiry):
+    def forbidden(*args, **kwargs):
+        pytest.fail("unsafe credential reached token issuance")
+
+    adapter = TelnyxCallingAdapter(settings, clock=Clock(), transport=forbidden)
+    with pytest.raises(CallingError):
+        adapter.issue_client_session(
+            operation_reference=uuid4(),
+            device_label="web",
+            provider_credential_id="expired",
+            sip_identity="device",
+            credential_expires_at=expiry,
+        )
+
+
+@pytest.mark.parametrize("status, body", [(302, {}), (200, {}), (201, {"data": {}})])
+def test_uncertain_dial_response_is_never_a_definite_refusal(settings, status, body):
+    adapter = TelnyxCallingAdapter(
+        settings,
+        clock=Clock(),
+        transport=lambda *a, **kw: httpx.Response(status, json=body),
+    )
+    operation = uuid4()
+    with pytest.raises(CallOutcomeUnknown):
+        adapter.create_destination_leg(
+            operation_reference=operation,
+            destination="+2348031234567",
+            identity="+2347000000001",
+            time_limit_seconds=30,
+            correlation="abc",
+        )
+
+
+@pytest.mark.parametrize("failure", ["cleanup", "no_id"])
+def test_credential_orphan_risk_blocks_reissue(settings, failure):
+    def transport(method, url, **kwargs):
+        if method == "DELETE":
+            return httpx.Response(503)
+        assert url.endswith("/telephony_credentials")
+        data = {"id": "new-cred"} if failure == "cleanup" else {}
+        return httpx.Response(201, json={"data": data})
+
+    adapter = TelnyxCallingAdapter(settings, clock=Clock(), transport=transport)
+    with pytest.raises(CallOutcomeUnknown):
+        adapter.issue_client_session(operation_reference=uuid4(), device_label="web")
+
+
+def test_extreme_webhook_timestamp_is_rejected_by_verifier(adapter):
+    with pytest.raises(CallingError) as exc:
+        adapter.parse_event(b"{}", {"telnyx-timestamp": "9" * 40})
+    assert exc.value.code == "invalid_webhook_signature"
+
+
+def test_conflicting_application_holds_the_dial_for_review(settings):
+    def transport(method, url, **kwargs):
+        return httpx.Response(
+            200, json={"data": {"call_control_id": "leg", "connection_id": "conn-1"}}
+        )
+
+    adapter = TelnyxCallingAdapter(settings, clock=Clock(), transport=transport)
+    with pytest.raises(CallOutcomeUnknown):
+        adapter.create_destination_leg(
+            operation_reference=uuid4(), destination="+2348031234567",
+            identity="+2347000000001", time_limit_seconds=30, correlation="abc",
+        )

@@ -36,7 +36,7 @@ import base64
 import binascii
 import json
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -200,7 +200,10 @@ class TelnyxCallingAdapter:
             self.settings.calling_live_routes_enabled
             and self._transport is not None
             and self.settings.telnyx_api_key
-            and self.settings.telnyx_connection_id
+            and self.settings.telnyx_connection_id.strip()
+            and self.settings.telnyx_call_control_application_id.strip()
+            and self.settings.telnyx_call_control_application_id.strip()
+            != self.settings.telnyx_connection_id.strip()
             and self.settings.calling_containment_evidence_reference
         )
 
@@ -230,32 +233,62 @@ class TelnyxCallingAdapter:
         the customer's other devices (reuse item F4).
         """
         self._require_live()
+        created = provider_credential_id is None
         if provider_credential_id is None:
+            # Limit exposure even if the process dies before the local commit.
+            deadline = (self.clock() + timedelta(hours=1)).replace(microsecond=0)
             credential = self._request(
                 "POST",
                 "/telephony_credentials",
                 json={
-                    "connection_id": self.settings.telnyx_connection_id,
+                    "connection_id": self.settings.telnyx_connection_id.strip(),
                     "name": f"damdam-device-{operation_reference}",
                     "tag": "damdam-internet-calling",
+                    "expires_at": deadline.isoformat(),
                 },
                 operation_reference=operation_reference,
             )
-            data = _object(credential, "credential")
-            credential_id = _text(data, "id", "credential")
-            identity = _text(data, "sip_username", "credential")
-            expiry = _expiry(data, self.clock())
+            try:
+                data = _object(credential, "credential")
+                credential_id = _text(data, "id", "credential")
+            except CallingError as exc:
+                raise CallOutcomeUnknown(
+                    "credential response lacks an ID", operation_reference
+                ) from exc
+            try:
+                identity = _text(data, "sip_username", "credential")
+                expiry = _expiry(data)
+                if not self.clock() < expiry <= deadline:
+                    raise CallingError("credential_expiry_out_of_bounds")
+            except CallingError:
+                self._discard_new_credential(credential_id, operation_reference)
+                raise
         else:
             if not sip_identity or credential_expires_at is None:
                 raise CallingError("stored_credential_incomplete")
             credential_id = provider_credential_id
             identity = sip_identity
             expiry = credential_expires_at
-        token = self._request(
-            "POST",
-            f"/telephony_credentials/{credential_id}/token",
-            expect_text=True,
-        )
+            now = self.clock()
+            if expiry.tzinfo is None or not now < expiry <= now + timedelta(hours=1):
+                raise CallingError("credential_expiry_out_of_bounds")
+        try:
+            token = self._request(
+                "POST",
+                f"/telephony_credentials/{credential_id}/token",
+                expect_text=True,
+            )
+            if (
+                not isinstance(token, str)
+                or not token.strip()
+                or self.clock() >= expiry
+            ):
+                raise CallingError("invalid_device_token")
+        except (CallingError, CallOutcomeUnknown) as exc:
+            if created:
+                self._discard_new_credential(credential_id, operation_reference)
+                raise CallingError("device_token_issue_failed") from exc
+            raise
         return IssuedClientSession(
             token=str(token),
             identity=identity,
@@ -264,8 +297,16 @@ class TelnyxCallingAdapter:
             # `now`, which silently outlives a credential expired earlier.
             expires_at=expiry,
             provider_credential_id=credential_id,
-            provider_connection_id=self.settings.telnyx_connection_id or None,
+            provider_connection_id=self.settings.telnyx_connection_id.strip(),
         )
+
+    def _discard_new_credential(self, credential_id: str, reference: UUID) -> None:
+        try:
+            self.revoke_client_credential(credential_id)
+        except (CallingError, CallOutcomeUnknown) as exc:
+            raise CallOutcomeUnknown(
+                "credential cleanup not confirmed", reference
+            ) from exc
 
     def revoke_client_credential(self, provider_credential_id: str) -> None:
         # Not gated on `live`. Revocation is a containment action, and a
@@ -287,23 +328,26 @@ class TelnyxCallingAdapter:
         """Dial the destination with a provider-enforced duration bound.
 
         `time_limit_secs` is the only control V01 evidenced as surviving this
-        process dying mid-call, so it is set unconditionally and clamped to the
-        provider's documented maximum rather than sent as whatever we hold.
+        process dying mid-call. Always apply the stricter of the grant and
+        the product ceiling, with an absolute four-hour upper bound.
 
         `command_id` carries our operation id. Telnyx deduplicates it for 60
         seconds, which is useful and is not the guarantee we rely on — that is
         `call_operations` plus `ux_call_legs_live_destination`.
         """
         self._require_live()
-        bound = max(1, min(time_limit_seconds, 14400))
+        if type(time_limit_seconds) is not int or time_limit_seconds <= 0:
+            raise CallingError("invalid_call_duration")
+        bound = min(time_limit_seconds, self.settings.calling_max_call_seconds, 14400)
+        # Telnyx Dial requires at least 30s. Never round up a smaller grant.
+        if bound < 30:
+            raise CallingError("invalid_call_duration")
+        application_id = self.settings.telnyx_call_control_application_id.strip()
         payload = self._request(
             "POST",
             "/calls",
             json={
-                "connection_id": (
-                    self.settings.telnyx_call_control_application_id
-                    or self.settings.telnyx_connection_id
-                ),
+                "connection_id": application_id,
                 "from": identity,
                 "to": destination,
                 "time_limit_secs": bound,
@@ -317,7 +361,13 @@ class TelnyxCallingAdapter:
             },
             operation_reference=operation_reference,
         )
-        return _handle(_object(payload, "call"))
+        try:
+            return _handle(_object(payload, "call"), application_id)
+        except CallingError as exc:
+            # A successful HTTP response without a handle may still have rung.
+            raise CallOutcomeUnknown(
+                "unconfirmed destination handle", operation_reference
+            ) from exc
 
     def reconcile_operation(
         self, operation_reference: UUID
@@ -438,7 +488,14 @@ class TelnyxCallingAdapter:
                 base64.b64decode(signature, validate=True),
                 timestamp.encode() + b"|" + body,
             )
-        except (ValueError, TypeError, binascii.Error, InvalidSignature) as exc:
+        except (
+            ValueError,
+            TypeError,
+            OverflowError,
+            OSError,
+            binascii.Error,
+            InvalidSignature,
+        ) as exc:
             raise CallingError("invalid_webhook_signature") from exc
 
     # --- transport ----------------------------------------------------------
@@ -478,7 +535,11 @@ class TelnyxCallingAdapter:
             raise CallOutcomeUnknown(
                 f"transport failure calling {path}", operation_reference
             ) from exc
-        if response.status_code >= 500:
+        if (
+            response.is_redirect
+            or response.status_code == 408
+            or response.is_server_error
+        ):
             raise CallOutcomeUnknown(
                 f"provider returned {response.status_code} for {path}",
                 operation_reference,
@@ -489,10 +550,16 @@ class TelnyxCallingAdapter:
                 f"{response.status_code} from {path}",
             )
         if expect_text:
-            return response.text.strip('"')
+            return response.text.strip().strip('"')
+        if method == "DELETE" and response.status_code == 204:
+            return {}
         try:
             return response.json()
         except ValueError as exc:
+            if operation_reference is not None:
+                raise CallOutcomeUnknown(
+                    "unreadable command response", operation_reference
+                ) from exc
             raise CallingError("invalid_provider_response") from exc
 
 
@@ -511,9 +578,7 @@ def _object(payload: object, what: str) -> dict[str, Any]:
 def _text(data: dict[str, Any], key: str, what: str) -> str:
     value = data.get(key)
     if not isinstance(value, str) or not value:
-        raise CallingError(
-            "invalid_provider_response", f"{what} response has no {key}"
-        )
+        raise CallingError("invalid_provider_response", f"{what} response has no {key}")
     return value
 
 
@@ -521,19 +586,23 @@ def _optional(value: object) -> str | None:
     return str(value) if isinstance(value, str | int) and str(value) else None
 
 
-def _handle(data: dict[str, Any]) -> ProviderLegHandle:
+def _handle(data: dict[str, Any], application_id: str) -> ProviderLegHandle:
+    # Dial may omit the connection. Pin the requested server application so
+    # the lifecycle still checks the connection on every later event.
+    if data.get("connection_id") is not None and (
+        _optional(data["connection_id"]) != application_id
+    ):
+        raise CallingError("unexpected_call_application")
     return ProviderLegHandle(
         control_id=_text(data, "call_control_id", "call"),
         leg_id=_optional(data.get("call_leg_id")),
         session_id=_optional(data.get("call_session_id")),
-        connection_id=_optional(data.get("connection_id")),
+        connection_id=application_id,
     )
 
 
 def _client_state(value: dict[str, str]) -> str:
-    return base64.b64encode(
-        json.dumps(value, separators=(",", ":")).encode()
-    ).decode()
+    return base64.b64encode(json.dumps(value, separators=(",", ":")).encode()).decode()
 
 
 def _decode_client_state(value: object) -> dict[str, object]:
@@ -563,13 +632,15 @@ def _timestamp(value: object, fallback: datetime) -> datetime:
     return fallback
 
 
-def _expiry(data: dict[str, Any], fallback: datetime) -> datetime:
-    """The credential's own expiry, as stated. Never inferred from `now`."""
+def _expiry(data: dict[str, Any]) -> datetime:
+    """Accept only an explicit, timezone-aware provider deadline."""
     stated = data.get("expires_at")
-    if isinstance(stated, str) and stated:
-        return _timestamp(stated, fallback)
-    raise CallingError(
-        "credential_expiry_unknown",
-        "the provider did not state a credential expiry; a locally computed "
-        "one can outlive the credential it describes",
-    )
+    if isinstance(stated, str):
+        try:
+            expiry = datetime.fromisoformat(stated)
+        except ValueError:
+            pass
+        else:
+            if expiry.tzinfo is not None:
+                return expiry
+    raise CallingError("credential_expiry_unknown")

@@ -434,3 +434,20 @@ class TestRevocation:
             )
         ).all()
         assert len(history) == 2
+
+
+def test_expired_device_rotates_with_the_existing_rate_budget(
+    session, service, adapter, clock
+):
+    user = _user(session)
+    prior, _ = service.issue(session, user, device_id="web")
+    prior.expires_at = clock() - timedelta(seconds=1)
+    session.add(prior)
+    session.commit()
+
+    current, _ = service.issue(session, user, device_id="web")
+    assert prior.id != current.id
+    assert prior.state is CredentialState.REVOKED
+    assert current.sessions_issued == 2
+    assert current.provider_credential_id != prior.provider_credential_id
+    assert len(service.active(session, user)) == 1

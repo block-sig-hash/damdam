@@ -144,12 +144,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.retention.delete_transactions",
         "schedule": crontab(hour=3, minute=10),
     },
-    # V03. A minute is not a guess: a renewal check that fires slower than the
-    # shortest hold could expire is a check that arrives after the money is
-    # already spoken for.
+    # Active calls need a sub-minute check. Idle deployments only sweep
+    # outstanding work. A polling interval is not a carrier timing guarantee.
     "calling-resolve-due-deadlines": {
         "task": "app.calling.resolve_due_deadlines",
-        "schedule": 60.0,
+        "schedule": 1.0 if settings.calling_live_routes_enabled else 60.0,
     },
 }
 
