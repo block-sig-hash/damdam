@@ -14,6 +14,7 @@
         padding: 24px 16px 40px;
         min-height: 100dvh;
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         place-items: center;
         background:
           radial-gradient(ellipse at 16% 13%, #b6ebd9, transparent 50%), #e4f4ef;
@@ -132,7 +133,7 @@
         background: #49efba;
       }
       #message {
-        min-height: 3.5em;
+        min-height: 1.5em;
         margin: 8px 0 14px;
         font-size: 15px;
       }
@@ -141,7 +142,34 @@
         font-size: 14px;
         color: #305655;
       }
-      #language {
+      #input {
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        padding: 8px;
+        border-radius: 10px;
+        border: 1px solid #a9dcd2;
+        background: #123841;
+        color: white;
+        font: inherit;
+        margin-top: 5px;
+        text-overflow: ellipsis;
+      }
+      #input:focus-visible {
+        outline: 3px solid #e79024;
+        outline-offset: 3px;
+      }
+      #picker {
+        margin-top: 18px;
+        font-size: 14px;
+        font-weight: 650;
+      }
+      #link:empty {
+        display: none;
+      }
+      #link {
+        margin-bottom: 16px;
+        color: #adf6da;
         font-weight: 500;
         font-size: 14px;
       }
@@ -160,8 +188,13 @@
           bars move.
         </p>
         <button id="ring">Play ringtone</button>
+        <div id="picker" hidden>
+          <label for="input" id="input-label">Microphone</label
+          ><select id="input"></select>
+        </div>
         <div class="meter" aria-hidden="true"></div>
         <p role="status" id="message">Your microphone is off.</p>
+        <p id="link" role="status"></p>
         <div id="controls">
           <button id="start">Test microphone</button
           ><button hidden id="mute">Mute</button
@@ -242,29 +275,47 @@
           );
         }
       };
+      const picker = $("#input"),
+        panel = $("#picker"),
+        link = $("#link");
+      const speak = t("Speak into the microphone.", "Parlez dans le micro.");
+      const quiet = t(
+        "No sound detected. Try another input, check the mute switch and raise your system input volume.",
+        "Aucun son détecté. Essayez un autre micro, vérifiez le bouton muet et augmentez le volume d’entrée.",
+      );
+      const unavailable = t(
+        "Local audio link unavailable. You can still test the microphone.",
+        "Liaison audio locale indisponible. Le test du micro reste disponible.",
+      );
+      $("#input-label").textContent = t("Microphone", "Microphone");
       function finish(message) {
         const s = session;
         session = null;
         if (s) {
           clearTimeout(s.timer);
+          clearTimeout(s.linkTimer);
           cancelAnimationFrame(s.frame);
           s.input?.getTracks().forEach((a) => a.stop());
           if (s.playout) {
             s.playout.pause();
             s.playout.srcObject = null;
+            s.playout = null;
           }
           s.sender?.close();
           s.receiver?.close();
           s.ctx?.close().catch(() => {});
         }
         bars.forEach((b) => b.classList.remove("active"));
+        panel.hidden = true;
+        picker.disabled = false;
+        picker.replaceChildren();
         mic.hidden = false;
         mute.hidden = stop.hidden = true;
         ring.disabled = false;
-        mute.disabled = false;
         mute.textContent = t("Mute", "Couper le micro");
         mute.setAttribute("aria-pressed", "false");
         msg.textContent = message;
+        link.textContent = "";
       }
       function end() {
         stopTone();
@@ -275,72 +326,159 @@
       stop.onclick = end;
       mute.onclick = () => {
         const s = session;
-        if (!s?.input) return;
-        const track = s.input.getAudioTracks()[0];
+        if (!s?.track) return;
+        const track = s.track;
         track.enabled = !track.enabled;
+        picker.disabled = !track.enabled;
         mute.setAttribute("aria-pressed", String(!track.enabled));
         mute.textContent = track.enabled
           ? t("Mute", "Couper le micro")
           : t("Unmute", "Réactiver");
-        msg.textContent = track.enabled
-          ? t("Speak into the microphone.", "Parlez dans le micro.")
-          : t("Muted.", "Micro coupé.");
+        msg.textContent = track.enabled ? speak : t("Muted.", "Micro coupé.");
+        s.lastSound = performance.now();
         s.heard = false;
       };
-      mic.onclick = async () => {
-        if (session) return;
-        stopTone();
-        const s = (session = { heard: false });
-        mic.hidden = true;
-        mute.hidden = stop.hidden = false;
-        mute.disabled = ring.disabled = true;
-        msg.textContent = t(
-          "Allow microphone access for this test.",
-          "Autorisez le micro pour ce test.",
-        );
-        s.timer = setTimeout(end, 30000);
+
+      async function showInputs(s) {
         try {
-          s.ctx = new AudioContext();
-          await s.ctx.resume();
+          const devices = await navigator.mediaDevices.enumerateDevices();
           if (session !== s) return;
-          const input = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: false,
-          });
-          if (session !== s) {
-            input.getTracks().forEach((a) => a.stop());
-            return;
-          }
-          s.input = input;
-          const track = input.getAudioTracks()[0];
-          track.onended = () => {
-            if (session === s) end();
-          };
-          const a = (s.sender = new RTCPeerConnection({ iceServers: [] })),
-            b = (s.receiver = new RTCPeerConnection({ iceServers: [] }));
-          const fail = () => {
-            if (session === s)
-              finish(
-                t(
-                  "Audio link failed. Retry in a current browser.",
-                  "Connexion audio impossible. Réessayez.",
-                ),
+          const selected = s.track.getSettings().deviceId;
+          const inputs = devices.filter(
+            (d) => d.kind === "audioinput" && d.deviceId,
+          );
+          picker.replaceChildren(
+            ...inputs.map(
+              (d, i) =>
+                new Option(d.label || "Microphone " + (i + 1), d.deviceId),
+            ),
+          );
+          if (inputs.some((d) => d.deviceId === selected))
+            picker.value = selected;
+          else
+            picker.prepend(
+              new Option(
+                s.track.label || t("Current input", "Entrée actuelle"),
+                "",
+                true,
+                true,
+              ),
+            );
+          panel.hidden = false;
+        } catch {
+          // Device enumeration is optional. Capture can still work without it.
+        }
+      }
+
+      // Read samples locally. Zero gain prevents the speaker feeding the mic.
+      function levelReader(ctx, stream) {
+        const source = ctx.createMediaStreamSource(stream);
+        const meter = ctx.createAnalyser();
+        meter.fftSize = 1024;
+        const silent = ctx.createGain();
+        silent.gain.value = 0;
+        source.connect(meter);
+        meter.connect(silent);
+        silent.connect(ctx.destination);
+        const samples = new Float32Array(meter.fftSize);
+        return () => {
+          meter.getFloatTimeDomainData(samples);
+          let peak = 0;
+          for (const value of samples) peak = Math.max(peak, Math.abs(value));
+          return peak;
+        };
+      }
+      function monitor(s) {
+        const local = levelReader(s.ctx, s.input);
+        let peak = 0;
+        s.lastSound = performance.now();
+        function draw() {
+          if (session !== s) return;
+          const now = performance.now();
+          const signal = s.track.enabled && !s.track.muted ? local() : 0;
+          peak = s.track.enabled ? Math.max(peak * 0.84, signal) : 0;
+          const count =
+            peak > 0.0005
+              ? Math.max(1, Math.min(25, Math.ceil(25 * Math.sqrt(peak * 4))))
+              : 0;
+          bars.forEach((bar, i) => bar.classList.toggle("active", i < count));
+          if (signal > 0.002) {
+            s.lastSound = now;
+            if (!s.heard) {
+              s.heard = true;
+              msg.textContent = t(
+                "Microphone signal detected.",
+                "Signal du micro détecté.",
               );
-          };
+            }
+          } else if (
+            s.track.enabled &&
+            now - s.lastSound > 4000 &&
+            msg.textContent !== quiet
+          ) {
+            s.heard = false;
+            msg.textContent = quiet;
+          }
+          if (
+            s.remoteLevel &&
+            !s.confirmed &&
+            s.track.enabled &&
+            s.remoteLevel() > 0.002
+          ) {
+            s.confirmed = true;
+            clearTimeout(s.linkTimer);
+            link.textContent = t(
+              "WebRTC received audio locally.",
+              "Signal reçu localement via WebRTC.",
+            );
+          }
+          s.frame = requestAnimationFrame(draw);
+        }
+        draw();
+      }
+      async function checkLink(s) {
+        link.textContent = t(
+          "Checking local audio link…",
+          "Test de la liaison audio locale…",
+        );
+        function fail() {
+          if (session !== s || s.failed) return;
+          s.failed = true;
+          s.remoteLevel = null;
+          clearTimeout(s.linkTimer);
+          if (s.playout) {
+            s.playout.pause();
+            s.playout.srcObject = null;
+            s.playout = null;
+          }
+          s.sender?.close();
+          s.receiver?.close();
+          link.textContent = unavailable;
+        }
+        try {
+          const a = (s.sender = new RTCPeerConnection({ iceServers: [] }));
+          const b = (s.receiver = new RTCPeerConnection({ iceServers: [] }));
+          s.linkTimer = setTimeout(() => {
+            if (session === s && !s.confirmed)
+              link.textContent = t(
+                "No audio confirmed over WebRTC yet.",
+                "Aucun signal WebRTC confirmé pour le moment.",
+              );
+          }, 6500);
           for (const [from, to] of [
             [a, b],
             [b, a],
           ]) {
-            const queue = [];
+            const pending = [];
             from.onicecandidate = ({ candidate }) => {
-              if (!candidate || session !== s) return;
+              if (!candidate || session !== s || s.failed) return;
               if (to.remoteDescription)
                 to.addIceCandidate(candidate).catch(fail);
-              else queue.push(candidate);
+              else pending.push(candidate);
             };
             to.onsignalingstatechange = () => {
               if (to.remoteDescription)
-                for (const c of queue.splice(0))
+                for (const c of pending.splice(0))
                   to.addIceCandidate(c).catch(fail);
             };
             from.onconnectionstatechange = () => {
@@ -348,70 +486,106 @@
             };
           }
           b.ontrack = (e) => {
-            if (s !== session) return;
-            s.playout = new Audio();
-            s.playout.muted = true;
-            s.playout.srcObject = e.streams[0];
-            s.playout.play().catch(fail);
-            s.source = s.ctx.createMediaStreamSource(e.streams[0]);
-            const meter = s.ctx.createAnalyser();
-            meter.fftSize = 512;
-            s.source.connect(meter);
-            const sink = s.ctx.createGain();
-            sink.gain.value = 0;
-            meter.connect(sink).connect(s.ctx.destination);
-            const data = new Float32Array(meter.fftSize);
-            let peak = 0;
-            function draw() {
-              if (session !== s) return;
-              meter.getFloatTimeDomainData(data);
-              peak = track.enabled
-                ? Math.max(peak * 0.85, Math.max(...data.map(Math.abs)))
-                : 0;
-              bars.forEach((bar, i) =>
-                bar.classList.toggle(
-                  "active",
-                  peak > 0.003 && i < Math.min(25, Math.sqrt(peak) * 42),
-                ),
-              );
-              if (peak > 0.012 && !s.heard && track.enabled) {
-                s.heard = true;
-                msg.textContent = t(
-                  "Microphone signal received through WebRTC.",
-                  "Signal du micro reçu via WebRTC.",
-                );
-              }
-              s.frame = requestAnimationFrame(draw);
+            if (session !== s || s.failed) return;
+            try {
+              // Chromium needs an attached media element to pull remote samples.
+              const stream = e.streams[0] || new MediaStream([e.track]);
+              s.playout = new Audio();
+              s.playout.muted = true;
+              s.playout.srcObject = stream;
+              s.playout.play().catch(fail);
+              s.remoteLevel = levelReader(s.ctx, stream);
+            } catch {
+              fail();
             }
-            draw();
           };
-          a.addTrack(track, input);
+          a.addTrack(s.track, s.input);
           await a.setLocalDescription(await a.createOffer());
           await b.setRemoteDescription(a.localDescription);
           await b.setLocalDescription(await b.createAnswer());
           await a.setRemoteDescription(b.localDescription);
-          if (session === s) {
-            mute.disabled = false;
-            if (!s.heard)
-              msg.textContent = t(
-                "Speak into the microphone.",
-                "Parlez dans le micro.",
-              );
-          }
-        } catch (e) {
-          if (session === s)
-            finish(
-              e.name === "NotAllowedError"
-                ? t(
-                    "Microphone blocked. Allow it in site settings and try again.",
-                    "Micro bloqué. Autorisez-le dans les réglages du site.",
-                  )
-                : t(
-                    "Could not start audio. Check your microphone and browser.",
-                    "Vérifiez votre micro et votre navigateur.",
-                  ),
-            );
+        } catch {
+          fail();
         }
+      }
+
+      async function start(deviceId, deadline = Date.now() + 30000) {
+        if (session) return;
+        stopTone();
+        const s = (session = { deadline });
+        mic.hidden = true;
+        mute.hidden = stop.hidden = false;
+        mute.disabled = ring.disabled = true;
+        msg.textContent = t(
+          "Allow microphone access for this test.",
+          "Autorisez le micro pour ce test.",
+        );
+        s.timer = setTimeout(end, Math.max(0, deadline - Date.now()));
+        try {
+          s.ctx = new AudioContext();
+          await s.ctx.resume();
+          if (session !== s) return;
+          const input = await navigator.mediaDevices.getUserMedia({
+            audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+            video: false,
+          });
+          if (session !== s || document.hidden) {
+            input.getTracks().forEach((track) => track.stop());
+            if (session === s) end();
+            return;
+          }
+          s.input = input;
+          s.track = input.getAudioTracks()[0];
+          s.track.onended = () => {
+            if (session === s)
+              finish(
+                t(
+                  "Microphone disconnected. Reconnect and try again.",
+                  "Micro déconnecté. Rebranchez-le et réessayez.",
+                ),
+              );
+          };
+          mute.disabled = false;
+          msg.textContent = speak;
+          monitor(s);
+          void showInputs(s);
+          void checkLink(s);
+        } catch (e) {
+          if (session !== s) return;
+          const errors = {
+            NotAllowedError: t(
+              "Microphone blocked. Allow microphone access in the browser and system settings.",
+              "Micro bloqué. Autorisez le micro dans le navigateur et les réglages du système.",
+            ),
+            NotFoundError: t(
+              "No microphone found. Connect one and try again.",
+              "Aucun micro détecté. Branchez un micro et réessayez.",
+            ),
+            NotReadableError: t(
+              "Cannot open this microphone. Close other audio apps and try again.",
+              "Impossible d’ouvrir ce micro. Fermez les autres applications audio et réessayez.",
+            ),
+            OverconstrainedError: t(
+              "That microphone is no longer available. Retry with the default input.",
+              "Ce micro est indisponible. Réessayez avec le micro par défaut.",
+            ),
+          };
+          finish(
+            errors[e.name] ||
+              t(
+                "Could not start audio. Check your microphone and browser.",
+                "Vérifiez votre micro et votre navigateur.",
+              ),
+          );
+        }
+      }
+      mic.onclick = () => start();
+      picker.onchange = () => {
+        if (!session) return;
+        const { deadline } = session;
+        const deviceId = picker.value;
+        finish("");
+        void start(deviceId, deadline);
       };
       window.addEventListener("pagehide", end);
       document.addEventListener("visibilitychange", () => {
