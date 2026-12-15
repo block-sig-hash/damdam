@@ -305,7 +305,8 @@ class CallLifecycleService:
         self._advance_attempt(session, attempt, leg, target, event)
         if (
             self.charging is not None
-            and target is LegState.ANSWERED
+            and leg.role is LegRole.DESTINATION
+            and target in (LegState.ANSWERED, LegState.BRIDGED)
             and attempt.answered_at is not None
             and attempt.state not in TERMINAL_ATTEMPT_STATES
         ):
@@ -546,7 +547,7 @@ class CallLifecycleService:
             if self._has_live_leg(session, attempt):
                 return
             # Whether this was a call or a failed attempt is decided by whether
-            # anything ever answered — not by the hangup cause, which describes
+            # the destination answered — not by the hangup cause, which describes
             # one leg and is provider vocabulary.
             answered = attempt.answered_at is not None
             moved = self.authorization.advance(
@@ -563,6 +564,10 @@ class CallLifecycleService:
             return
         mapped = _LEG_TO_ATTEMPT.get(target)
         if mapped is None:
+            return
+        # The parked client can have media before the recipient picks up.
+        # Keep that leg's timestamp for reconciliation, out of the talk clock.
+        if mapped is AttemptState.ANSWERED and leg.role is not LegRole.DESTINATION:
             return
         self.authorization.advance(
             session,

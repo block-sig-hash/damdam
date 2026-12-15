@@ -530,7 +530,7 @@
       "limit": "Call time limit",
       "minutes": "{minutes} min",
       "seconds": "{seconds} seconds",
-      "ringing": "The browser timer starts when you dial and includes ringing time.",
+      "ringing": "Talk time starts when the recipient answers. Ringing is excluded.",
       "durationMismatch": "The quoted time limit is invalid. Choose another limit to refresh the quote.",
       "heading": "Before you call",
       "rate": "{amount} {currency} per minute",
@@ -564,6 +564,7 @@
       "failed": "Call failed"
     },
     "elapsed": {
+      "label": "Talk time",
       "estimate": "Estimated. The final cost comes from our records, not this timer."
     },
     "unsupported": {

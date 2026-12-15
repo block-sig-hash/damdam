@@ -453,7 +453,7 @@ destinations and cost controls before enabling telephone calls.
 
 ### Private browser call limits and wallet recovery — 13 December 2026
 
-The private dialler requests ten minutes by default. The caller can select
+The 13 December build requested ten minutes by default. The caller could select
 1, 3, 5, 10, 15, 30 or 60 minutes. The API still bounds the duration and
 calculates the maximum at the published tariff. Device setup precedes
 reservation. If the destination, currency, time limit or maximum differs
@@ -496,3 +496,19 @@ picker. Preview digits and searches stay in the browser. Run
 or libphonenumber-js. Commit the generated image, licence, CSS and codes.
 The static flag sheet avoids per-country requests. Ascension Island and
 Tristan da Cunha use initials.
+
+### Browser pickup and talk time — 15 December 2026
+
+The private dialler defaults to 30 seconds and retains the longer options.
+It rejects a quoted duration above the selection or below 30 seconds. The
+[duration controls](voice/API-CONTRACTS.md#6-duration-and-spend-bounds) use
+the destination answer for the talk clock and a separate unanswered timeout.
+A simulated eight-second ring followed by a 30-second allowance stops at
+38 seconds from dial, including when answer confirmation arrives two seconds
+late. This result covers simulated provider events.
+
+Before an owner-only test, set `CALLING_MAX_CALL_SECONDS=30` for the API and
+worker and verify the returned quote, grant and start instruction. An isolated
+PostgreSQL test confirmed the cap for a 600-second request. The browser default
+alone is insufficient. Keep live routes disabled pending the carrier evidence
+and independent review recorded in the [live gates](voice/GO-NO-GO.md).

@@ -613,6 +613,40 @@ class TestBrowserWalletJourney:
                 conn.execute(DropSchema(schema, cascade=True))
             engine.dispose()
 
+    def test_pilot_limit_caps_quote_grant_and_start(
+        self, calling_api, session_factory, clock, monkeypatch
+    ):
+        # The pilot server cap must hold even for a stale or modified dialer.
+        monkeypatch.setattr(
+            calling_api.state.call_authorization_service, "max_call_seconds", 30
+        )
+        client, user_id = _authenticated(calling_api)
+        _publish_rate(session_factory, clock)
+        _fund(session_factory, user_id, amount="90.00")
+        facts = {
+            "destination": "+2348031234567",
+            "currency": "NGN",
+            "requested_seconds": 600,
+        }
+        quote = client.get("/v1/calls/eligibility", params=facts)
+        assert quote.status_code == 200, quote.text
+        assert quote.json()["max_seconds"] == 30
+        device = {"device_id": "web-pilot"}
+        assert client.post("/v1/calls/client-session", json=device).status_code == 200
+        grant = client.post(
+            "/v1/calls/authorize",
+            json={**facts, **device, "idempotency_key": "bounded-pilot"},
+        )
+        assert grant.status_code == 201, grant.text
+        assert grant.json()["max_seconds"] == 30
+        assert Decimal(grant.json()["max_charge_amount"]) == Decimal(
+            quote.json()["max_charge_amount"]
+        )
+        key = grant.json()["attempt_id"]
+        start = client.post(f"/v1/calls/{key}/start", params=device)
+        assert start.status_code == 200, start.text
+        assert start.json()["max_seconds"] == 30
+
     def test_short_call_and_replayed_hangup(
         self, calling_api, session_factory, adapter, clock, monkeypatch
     ):
@@ -673,8 +707,15 @@ class TestBrowserWalletJourney:
                 assert ack.status_code == 202, ack.text
 
         deliver("call.initiated", "web-leg", 0)
-        deliver("call.answered", "dest-1", 3)
-        assert client.get(path).json()["state"] == "answered"
+        deliver("call.answered", "web-leg", 1, repeat=True)
+        deliver("call.ringing", "dest-1", 1)
+        ringing = client.get(path).json()
+        assert ringing["state"] == "ringing"
+        assert ringing["answered_at"] is None
+        deliver("call.answered", "dest-1", 6, repeat=True)
+        connected = client.get(path).json()
+        assert connected["state"] == "answered"
+        assert datetime.fromisoformat(connected["answered_at"]) == clock()
         deliver("call.hangup", "dest-1", 61)
         deliver("call.hangup", "web-leg", 1, repeat=True)
         receipt = client.get(path).json()["charge"]

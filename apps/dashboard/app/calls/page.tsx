@@ -56,6 +56,26 @@ const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 const CURRENCY = "NGN";
 const MIN_CALL_SECONDS = 30;
 
+function TalkTimer({ answeredAt }: { answeredAt: number }) {
+  const t = useTranslations("calling.elapsed");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    // Recompute from the answer timestamp after a suspended tab wakes up.
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const elapsed = Math.max(0, Math.floor((now - answeredAt) / 1000));
+  const parts = [Math.floor(elapsed / 60), elapsed % 60];
+  return (
+    <p>
+      {t("label")}{" "}
+      <strong className={styles.timer} role="timer" aria-live="off" dir="ltr">
+        {parts.map(part => String(part).padStart(2, "0")).join(":")}
+      </strong>
+    </p>
+  );
+}
+
 export default function CallsPage() {
   const [session, setSession] = useState<ConsumerSession | null>(null);
   const [ready, setReady] = useState(false);
@@ -383,7 +403,13 @@ function CallingArea({
                 duration: durationLabel(snapshot.maxSeconds),
               })}</p>
             )}
-            <p>{t("elapsed.estimate")}</p>
+            {snapshot.phase === "answered" && snapshot.answeredAt !== null &&
+              Number.isFinite(snapshot.answeredAt) && (
+                <>
+                  <TalkTimer key={snapshot.attemptId} answeredAt={snapshot.answeredAt} />
+                  <p>{t("elapsed.estimate")}</p>
+                </>
+              )}
             <p data-testid="calls-unload-note">{t("unsupported.leaving")}</p>
             <div>
               <button

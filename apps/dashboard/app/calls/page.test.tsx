@@ -435,3 +435,19 @@ it("places a handset under the keys and requires confirmation before connecting"
   expect(dialog.textContent).toContain("60.00 NGN for 30 seconds");
   expect(authorizeCall).not.toHaveBeenCalled();
 });
+
+it.each(["ringing", "answered"])("shows only confirmed talk time for a %s attempt", async (state) => {
+  signInAsConsumer();
+  window.sessionStorage.setItem("damdam_consumer_active_call:user-1", ATTEMPT.attempt_id);
+  vi.mocked(client.getCall).mockResolvedValueOnce({
+    ...ATTEMPT, state,
+    answered_at: state === "answered" ? new Date(Date.now() - 8000).toISOString() : null,
+  });
+  render(<CallsPage />);
+  await screen.findByText(state === "answered" ? "On the call" : "Ringing…");
+  if (state === "answered") {
+    expect(screen.getByRole("timer")).toHaveTextContent("00:08");
+  } else {
+    expect(screen.queryByRole("timer")).toBeNull();
+  }
+});

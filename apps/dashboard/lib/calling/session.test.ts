@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BrowserCallSession } from "./session";
-import { CallAdapterError, type CallClientAdapter } from "./adapter";
+import { CallAdapterError, type CallClientAdapter, type DialInstruction } from "./adapter";
 import { CallingApiError, type AttemptView } from "../callingClient";
 import {
   clearConsumerSession,
@@ -67,7 +67,10 @@ class FakeAdapter implements CallClientAdapter {
 
   async connect() {}
 
-  async dial() {
+  instruction?: DialInstruction;
+
+  async dial(instruction: DialInstruction) {
+    this.instruction = instruction;
     if (this.dialFailure) {
       const code = this.dialFailure;
       this.dialFailure = null;
@@ -345,7 +348,7 @@ describe("one account's call cannot reach another", () => {
   it("AC-48.1: a disposed session ignores a late provider callback", async () => {
     const { adapter, session } = build();
     await session.place("+441632960011");
-    adapter.emit({ kind: "answered" });
+    adapter.emit({ kind: "answered", answeredAt: 1000 });
     expect(session.snapshot().phase).toBe("answered");
 
     session.dispose();
@@ -415,7 +418,7 @@ describe("in-call controls follow the adapter", () => {
     adapter.capabilities = { mute: true, dtmf: false, audioOutput: false };
     const { session } = build({ adapter });
     await session.place("+441632960011");
-    adapter.emit({ kind: "answered" });
+    adapter.emit({ kind: "answered", answeredAt: 1000 });
 
     await expect(session.sendDigit("5")).resolves.toBe(false);
     expect(adapter.digits).toEqual([]);
@@ -520,4 +523,32 @@ it("rejects a start instruction that exceeds the reserved duration", async () =>
   expect(startCall).toHaveBeenCalledOnce();
   expect(dial).not.toHaveBeenCalled();
   expect(stopCall).toHaveBeenCalledOnce();
+});
+
+it("checks the original attempt with the captured session and rejects a different call", async () => {
+  const { session, adapter } = build();
+  await session.place(ATTEMPT.destination_e164);
+  const read = adapter.instruction!.readDestination;
+  getCall.mockResolvedValueOnce({ ...ATTEMPT, state: "ringing" });
+  await expect(read()).resolves.toEqual({ state: "ringing" });
+  expect(getCall).toHaveBeenCalledWith(ATTEMPT.attempt_id, "token");
+  const answered = { ...ATTEMPT, state: "answered", answered_at: "2026-09-13T12:00:10Z" };
+  getCall.mockResolvedValueOnce(answered);
+  await expect(read()).resolves.toEqual({ state:"answered", answeredAt: Date.parse(answered.answered_at) });
+  getCall.mockResolvedValueOnce({ ...answered, attempt_id: "other" });
+  await expect(read()).rejects.toThrow();
+  getCall.mockResolvedValueOnce({ ...answered, max_seconds: 7200 });
+  await expect(read()).rejects.toThrow();
+  getCall.mockResolvedValueOnce({ ...answered, answered_at: null });
+  await expect(read()).rejects.toThrow();
+  expect(authorizeCall).toHaveBeenCalledOnce();
+});
+
+it("preserves the destination timestamp through duplicate and reordered notifications", async () => {
+  const { session, adapter } = build();
+  await session.place(ATTEMPT.destination_e164);
+  adapter.emit({kind:"answered", answeredAt:800});
+  adapter.emit({kind:"answered", answeredAt:900});
+  adapter.emit({kind:"ringing"});
+  expect(session.snapshot()).toMatchObject({ phase:"answered", answeredAt:800 });
 });
