@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+openapi-generated.json
+
+# Node / Next.js
+node_modules/
+.next/
+coverage/
+*.tsbuildinfo
+
+# Generated local environment
+.env
+.env.*
+!.env.example
+*:Zone.Identifier
+
+# Node / React Native
+node_modules/
+coverage/
+*.jsbundle
+apps/mobile/ios/Pods/
+apps/mobile/ios/build/
+apps/mobile/android/.gradle/
+apps/mobile/android/app/build/
+apps/mobile/android/build/
+
+# A .venv or node_modules *symlink* (used when reusing another worktree's
+# environment) is not matched by the trailing-slash directory patterns above.
+.venv
+node_modules

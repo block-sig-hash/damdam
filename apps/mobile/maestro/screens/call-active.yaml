@@ -1,0 +1,37 @@
+appId: com.damdam.app
+---
+- launchApp
+- tapOn:
+    id: "harness-locale-en"
+- assertVisible:
+    id: "harness-locale-active-en"
+- scrollUntilVisible:
+    element:
+      id: "harness-target-call-active"
+    direction: DOWN
+    centerElement: true
+    speed: 20
+    timeout: 60000
+- tapOn:
+    id: "harness-target-call-active"
+- assertVisible:
+    id: "calls-screen"
+- takeScreenshot: call-active-en
+- stopApp
+- launchApp
+- tapOn:
+    id: "harness-locale-fr"
+- assertVisible:
+    id: "harness-locale-active-fr"
+- scrollUntilVisible:
+    element:
+      id: "harness-target-call-active"
+    direction: DOWN
+    centerElement: true
+    speed: 20
+    timeout: 60000
+- tapOn:
+    id: "harness-target-call-active"
+- assertVisible:
+    id: "calls-screen"
+- takeScreenshot: call-active-fr

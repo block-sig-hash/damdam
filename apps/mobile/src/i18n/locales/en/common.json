@@ -1,0 +1,26 @@
+{
+  "language": {
+    "label": "Language",
+    "english": "English",
+    "french": "Français"
+  },
+  "actions": {
+    "continue": "Continue",
+    "cancel": "Cancel",
+    "close": "Close",
+    "retry": "Try again",
+    "back": "Back",
+    "done": "Done",
+    "save": "Save"
+  },
+  "state": {
+    "loading": "Loading…"
+  },
+  "onboarding": {
+    "openingHome": "Opening Home...",
+    "welcomeBack": "Welcome back",
+    "packageActive": "Package active",
+    "pinSet": "PIN set",
+    "nextSteps": "Continue to Home to manage your eSIM and connectivity."
+  }
+}

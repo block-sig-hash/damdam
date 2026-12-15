@@ -1,0 +1,26 @@
+{
+  "language": {
+    "label": "Langue",
+    "english": "English",
+    "french": "Français"
+  },
+  "actions": {
+    "continue": "Continuer",
+    "cancel": "Annuler",
+    "close": "Fermer",
+    "retry": "Réessayer",
+    "back": "Retour",
+    "done": "Terminé",
+    "save": "Enregistrer"
+  },
+  "state": {
+    "loading": "Chargement…"
+  },
+  "onboarding": {
+    "openingHome": "Ouverture de l'accueil...",
+    "welcomeBack": "Bon retour",
+    "packageActive": "Forfait actif",
+    "pinSet": "Code PIN défini",
+    "nextSteps": "Accédez à l’accueil pour gérer votre eSIM et votre connectivité."
+  }
+}

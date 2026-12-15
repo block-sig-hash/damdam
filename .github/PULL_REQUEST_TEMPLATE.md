@@ -18,6 +18,21 @@ Closes #
 - [ ] docs — documentation only
 - [ ] chore — tooling, dependencies, config
 
+## Build chunk and review
+
+<!-- The September product reset supersedes the old pilot feature freeze.
+Use docs/implementation/README.md. Claude implements; Codex independently
+reviews and may refactor. A separate authorization is needed for promotion. -->
+
+- Chunk and registered story:
+- Accepted dependency reviews:
+- Implementation handoff:
+- Independent Codex review and reviewed SHA:
+- External gates / missing evidence:
+
+There is no automated model-review gate. Chunk acceptance requires the recorded
+independent Codex review. Do not claim unrun tests or live verification.
+
 ## Platform(s) affected
 
 - [ ] API (FastAPI)

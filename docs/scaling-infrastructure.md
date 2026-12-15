@@ -1,4 +1,12 @@
 # Multi-Region Infrastructure & Global Payments — Scaling Roadmap
+
+> **Current scope:** the September 2026 reset in §12.11 and
+> [PRD §10](prd.md) governs conflicts with earlier text. Use the
+> [scope disposition](implementation/SCOPE-DISPOSITION.md) and
+> [decision register](implementation/DECISIONS.md) for retained, retired
+> and proposed behavior. These are target requirements; existing code and
+> supported transition paths remain subject to their applicable checks.
+
 # DamDam — Version 0.1
 
 ## 12.1 Scope and Relationship to `infrastructure.md`
@@ -174,7 +182,7 @@ not the call recipient (Lagos)**:
   recipient is typically just a phone ringing on the PSTN with no
   app-side optimization possible.
 - The hop into Nigeria's telecom network is handled by the voice
-  termination/SIP trunk provider (Twilio, per `prd.md` §5.5),
+  termination/SIP trunk provider (Telnyx, per `prd.md` §5.5),
   whose own carrier network already optimizes that route — the
   relay server's location barely affects it.
 - Jeddah and Lagos are both landing points on the **2Africa
@@ -245,12 +253,11 @@ split above defaults as much work as possible to Codex, reserving
 Claude for the specific areas (mobile UI, safety-critical review)
 where its usage is worth the real API spend.
 
-**Automated review:** a `claude-review.yml` GitHub Action runs
-Claude automatically on PR open and on `@claude` mentions, scoped
-to Sonnet with a turn limit for cost predictability. Codex's own
-automatic PR review feature can run in parallel as a fast P0/P1
-filter but isn't a substitute for Claude's review on anything
-`AGENTS.md`'s table assigns to Claude.
+**Review gate:** model review is not run as a GitHub Action. It was
+quota-sensitive and duplicated the independent review without producing a
+reproducible signal. Chunk acceptance is the recorded Codex review plus the
+deterministic repository checks; mobile visual review uses the screenshots
+uploaded by CI.
 
 ### Practical notes on running a split-tool workflow
 
@@ -396,27 +403,33 @@ well. As the user base broadens, payments need the same
 **Two distinct paths exist here, at different levels of commitment
 — worth keeping separate, not treating as one decision.**
 
-### 12.9.1 Nearer-term, lower-risk: BYOC wholesale trunk underneath Telnyx (or Twilio)
+### 12.9.1 Nearer-term, lower-risk: BYOC wholesale trunk underneath Telnyx
 
 **Not needed at MVP, but a real, much smaller step than full
 self-hosting** — once call volume is real enough that wholesale
-termination pricing would meaningfully beat the chosen CPaaS
-vendor's own rates. This keeps the entire application-facing layer
-(APIs, webhooks, SIP number management, programmable voice,
-Twilio/Telnyx Verify for CLI) exactly as already speced in
-`api-spec.md` §7.5 — only the underlying PSTN termination path
-changes, via Bring Your Own Carrier (BYOC), which both Twilio and
-Telnyx support natively. This is a configuration/commercial change
-more than an engineering one, and it's the recommended first step
-if termination costs become a real optimization target — well
-before considering the full FreeSWITCH path below.
+termination pricing would meaningfully beat Telnyx's own rates.
+This keeps the entire application-facing layer (APIs, webhooks,
+SIP number management, programmable voice via Telnyx, OTP/CLI
+verification via Termii/Twilio per `prd.md` §5.1) exactly as
+already speced in `api-spec.md` §7.5 — only the underlying PSTN
+termination path changes, via Bring Your Own Carrier (BYOC), which
+Telnyx supports natively. This is a configuration/commercial
+change more than an engineering one, and it's the recommended
+first step if termination costs become a real optimization target
+— well before considering the full FreeSWITCH path below. This is
+the same plan referenced in `prd.md` §5.5's future roadmap note.
 
 **Realistic BYOC wholesale partner for this step: IDT Express**,
 specifically because it's self-service/SMB-accessible (per the
 table below) and already positions itself as a BYOC backend
 *underneath* Twilio and Plivo — meaning this integration path is
 something the vendor has already built for, not something DamDam
-would be first to attempt.
+would be first to attempt. (IDT's own positioning references
+Twilio/Plivo specifically since those are the CPaaS platforms it
+already integrates BYOC support for — this describes IDT's market
+positioning, not a DamDam vendor choice; DamDam's own primary
+platform is Telnyx, and IDT's Telnyx-side BYOC support is expected
+to work the same way.)
 
 ### 12.9.2 Further out, higher commitment: full self-hosted FreeSWITCH
 
@@ -425,8 +438,7 @@ flagged here so it's documented rather than lost as conversation —
 not a recommendation to act on before real call volume justifies
 the ops burden, and a meaningfully bigger step than §12.9.1 above.
 
-**The idea:** once Twilio's (or Telnyx's — see `api-spec.md` §7.5's
-provisional vendor flag) per-minute usage-based pricing at real
+**The idea:** once Telnyx's per-minute usage-based pricing at real
 scale exceeds what self-hosting a telephony switch plus a wholesale
 SIP trunk relationship would cost — beyond what BYOC alone captures
 — self-hosting the application layer itself becomes worth
@@ -450,7 +462,7 @@ pursued:
 
 | Provider | Accessibility tier | Notes |
 |---|---|---|
-| DIDLogic | Self-service, SMB-accessible | Owns its own network (ASN AS13006, 12 PoPs), 130+ country DID coverage — but a customer review specifically flagged weak Gulf/Saudi Arabia coverage, and its account-tier model includes non-waivable minimum monthly commitments (a real contractual risk pattern for uncertain-volume usage). Also lacks a mobile SDK layer entirely — using it means building the WebRTC/SIP integration yourself, not getting one from the vendor (relevant to §12.9.2 only; irrelevant to §12.9.1, which keeps Twilio/Telnyx's SDK layer regardless). |
+| DIDLogic | Self-service, SMB-accessible | Owns its own network (ASN AS13006, 12 PoPs), 130+ country DID coverage — but a customer review specifically flagged weak Gulf/Saudi Arabia coverage, and its account-tier model includes non-waivable minimum monthly commitments (a real contractual risk pattern for uncertain-volume usage). Also lacks a mobile SDK layer entirely — using it means building the WebRTC/SIP integration yourself, not getting one from the vendor (relevant to §12.9.2 only; irrelevant to §12.9.1, which keeps Telnyx's SDK layer regardless). |
 | IDT Express | Self-service, SMB-accessible | Explicitly built for this tier — self-serve portal, SMB-oriented, STIR/SHAKEN A-level attestation support, and notably already offers itself as a BYOC backend *underneath* Twilio and Plivo specifically. The most realistic candidate for **both** paths above given its accessibility and existing CPaaS-integration positioning. |
 | BICS | Enterprise/carrier-to-carrier only | Proximus subsidiary, historically operator-to-operator sales, not self-service. Reachable indirectly via IDT Express's "BICS Easy Connect" product rather than a direct relationship at DamDam's likely scale. |
 | Tata Communications | Enterprise/carrier-to-carrier only | One of the largest global wholesale voice carriers; explicitly positioned around managed services and strategic sourcing with account-managed enterprise relationships. **Not a symmetric "secondary" option alongside IDT Express** — an external analysis of this section proposed IDT and Tata as parallel primary/secondary wholesale carriers, but that glosses over a real accessibility gap: IDT is reachable via self-service signup today, Tata requires an enterprise sales process and likely substantial minimum commitments that aren't realistic at DamDam's current stage. Treat as a later-stage option only, not a near-term redundant pairing with IDT. |
@@ -467,3 +479,73 @@ enough volume and commercial standing to support an actual
 enterprise carrier sales relationship — a later-stage question for
 either path, not a Phase 0 one, and not something to pair
 symmetrically with IDT Express before that standing exists.
+
+## 12.10 GitHub Actions Self-Hosted Runners — Flagged, Not Set Up
+
+**Update 2026-07-18:** this was tried for real when the account-level
+minutes limit hard-blocked `ci.yml` (on Hermes, Ibrahim's personal
+machine, rather than DamDam's own OCI instance as originally proposed
+below) and reverted the same day when the repo went public — public
+repos get free unlimited hosted-runner minutes, resolving the
+original problem directly, and GitHub advises against self-hosted
+runners on public repos given the arbitrary-code-execution risk from
+external contributor PRs. Full writeup in `infrastructure.md`
+§11.4.1. The original idea below (self-hosting on DamDam's own OCI
+box) was never actually tried and remains only a private-repo option
+if minutes pressure returns.
+
+**Not needed now.** Path-filtering CI jobs by what actually changed
+(`.github/workflows/ci.yml`, gating each job on `dorny/paths-filter`
+output rather than running unconditionally) is the first, cheaper
+fix for approaching the free-tier 2000 Actions minutes/month limit —
+the Android compile step alone (`:app:assembleDebug`) ran on every
+single PR regardless of whether `apps/mobile` changed, at ~20-22
+minutes per run, before that fix. Flagged here so the next step
+isn't lost as conversation if minutes usage is still high after
+path-filtering lands.
+
+**The idea:** self-hosting a GitHub Actions runner on the same OCI
+Always Free Ampere A1 instance already running the production stack
+(per §12.2 and `infrastructure.md`) — registering it as a repo-level
+runner so CI jobs execute there instead of GitHub-hosted minutes.
+Same underlying hardware DamDam is already paying nothing for.
+
+**The real caveat, not a permanent guarantee:** GitHub announced a
+per-minute platform fee for self-hosted runners on private repos
+for March 2026, then postponed it indefinitely after user backlash.
+Self-hosted runners are currently still free to use, but that's a
+postponement, not a reversal — this should be re-checked against
+GitHub's current pricing docs before actually provisioning
+anything, not assumed permanent from this note.
+
+**Practical implication:** if minutes usage is still high after
+path-filtering (e.g. once mobile-touching PR volume grows), this
+is the next lever — worth revisiting then, not before, and worth
+re-confirming the self-hosted-runner fee status at that time given
+it's an active, if currently paused, GitHub policy area.
+
+---
+
+## 12.11 Amendment — Product Reset Leaves This Document Forward-Looking
+
+**Recorded 8 September 2026 by build chunk 01. Registered story: US-27.**
+Documentation only.
+
+`prd.md` §10 resets the product, and this document's status is unchanged: it
+remains **forward-looking and explicitly outside launch scope**. Multi-region
+deployment and a microservice split are still deferred. The launch architecture
+is a modular monolith with providers behind internal interfaces — modular code
+does not mean a plugin marketplace (see
+[`implementation/MODULE-OWNERSHIP.md`](./implementation/MODULE-OWNERSHIP.md)).
+
+Two items above are now live constraints rather than future planning:
+
+- **§12.2's `aarch64` rule still binds.** Any dependency reaching the OCI Ampere
+  A1 instance must have an arm64 wheel or binary. This is repeated in
+  `AGENTS.md` because it is easy to break.
+- **Global payments** move from "post-MVP scale" to a launch decision, but they
+  are still a **decision, not an assumption** — D3 (entity) and D4 (processor)
+  are both open in
+  [`implementation/DECISIONS.md`](./implementation/DECISIONS.md). The
+  Hajj-season capacity modelling above no longer describes the expected load
+  shape.
