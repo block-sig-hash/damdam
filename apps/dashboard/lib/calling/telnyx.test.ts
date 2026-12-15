@@ -105,7 +105,9 @@ it("bounds setup even if the status request stalls and ignores a late answer", a
   let resolve!: (status:{state:"answered",answeredAt:number}) => void;
   const read = vi.fn(() => new Promise<{state:"answered",answeredAt:number}>(r => { resolve = r; }));
   await adapter.dial({...instruction,maxSeconds:30,readDestination:read});
-  await vi.advanceTimersByTimeAsync(45000);
+  await vi.advanceTimersByTimeAsync(104_999);
+  expect(mocks.call.hangup).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
   expect(read).toHaveBeenCalledOnce();
   expect(events).toHaveBeenLastCalledWith({kind:"ended",reason:"no_answer"});
   resolve({state:"answered", answeredAt:Date.now()});
@@ -123,7 +125,7 @@ it("ends an unanswered attempt when the server confirms it ended", async () => {
   await adapter.dial({...instruction, readDestination:async () => ({state:"ended"})});
   await vi.advanceTimersByTimeAsync(1000);
   expect(events).toHaveBeenLastCalledWith({kind:"ended",reason:"remote_hangup"});
-  await vi.advanceTimersByTimeAsync(45000);
+  await vi.advanceTimersByTimeAsync(105_000);
   expect(mocks.call.hangup).toHaveBeenCalledOnce();
 });
 
@@ -152,4 +154,30 @@ it("immediately stops when the confirmed answer is already out of time", async (
   expect(events).toHaveBeenCalledTimes(1);
   expect(events).toHaveBeenCalledWith({kind:"ended",reason:"time_limit"});
   expect(mocks.call.hangup).toHaveBeenCalledOnce();
+});
+
+it("allows pickup at second 89 and a full 30s of conversation", async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const adapter = new TelnyxBrowserAdapter();
+  const events = vi.fn();
+  adapter.subscribe(events);
+  await adapter.connect(session);
+  await adapter.dial({
+    ...instruction,
+    maxSeconds: 30,
+    readDestination: async () => Date.now() < start + 91_000
+      ? { state: "ringing" }
+      : { state: "answered", answeredAt: start + 89_000 },
+  });
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(events).toHaveBeenLastCalledWith({kind:"ringing"});
+  expect(mocks.call.hangup).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(events).toHaveBeenLastCalledWith({kind:"answered", answeredAt:start + 89_000});
+  await vi.advanceTimersByTimeAsync(27_999);
+  expect(mocks.call.hangup).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.call.hangup).toHaveBeenCalledOnce();
+  expect(events).toHaveBeenLastCalledWith({kind:"ended", reason:"time_limit"});
 });

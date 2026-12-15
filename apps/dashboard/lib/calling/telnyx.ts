@@ -4,6 +4,9 @@ import {
   type CallClientAdapter, type DialInstruction, type ProviderSession,
 } from "./adapter";
 
+// Mirrors the destination timeout on the server, with transport headroom.
+const ANSWER_WAIT_MS = (90 + 15) * 1000;
+
 type Call = ReturnType<TelnyxRTC["newCall"]>;
 
 // Only the private dashboard can select this adapter. Authorization, credit
@@ -111,10 +114,9 @@ export class TelnyxBrowserAdapter implements CallClientAdapter {
       await this.disconnect();
       throw new CallAdapterError("connection_failed");
     }
-    // The destination rings for at most 30s. Allow another 15s for setup and
-    // delayed status, even when a request stalls. Billing stays server-side.
+    // Bound stalled status reads independently of the funded talk time.
     this.awaitingAnswer = true;
-    this.deadline = setTimeout(() => this.finish("no_answer", true), 45_000);
+    this.deadline = setTimeout(() => this.finish("no_answer", true), ANSWER_WAIT_MS);
     this.scheduleStatusCheck(instruction, this.generation);
   }
 

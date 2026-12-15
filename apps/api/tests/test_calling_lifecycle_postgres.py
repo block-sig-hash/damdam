@@ -964,9 +964,11 @@ def test_renewal_cuts_off_both_legs_at_authorized_duration(
     )
 
 
-@pytest.mark.parametrize("budget", [5, 30, 65])
+@pytest.mark.parametrize(
+    ("budget", "ring_seconds"), [(5, 8), (30, 8), (65, 8), (30, 89)]
+)
 def test_delayed_answer_deadline_survives_restart_without_minute_rounding(
-    session, adapter, authorization, clock, budget
+    session, adapter, authorization, clock, budget, ring_seconds
 ):
     from app.worker import _resolve_deadline
 
@@ -983,7 +985,17 @@ def test_delayed_answer_deadline_survives_restart_without_minute_rounding(
     adapter.parsed = _event(attempt, "call.answered", control_id="client-1")
     lifecycle.ingest(session, b"{}", {})
     assert attempt.answered_at is None
-    clock.advance(seconds=8)
+    if ring_seconds > 60:
+        # Exercise a reservation renewal while the phone is still ringing.
+        clock.advance(seconds=60)
+        (renewal,) = charging.claim_due(session)
+        _resolve_deadline(session, charging, lifecycle, renewal)
+        session.commit()
+        assert not adapter.hangups
+        assert attempt.answered_at is None
+        clock.advance(seconds=ring_seconds - 60)
+    else:
+        clock.advance(seconds=ring_seconds)
     answer = clock()
     clock.advance(seconds=2)
     adapter.parsed = _event(

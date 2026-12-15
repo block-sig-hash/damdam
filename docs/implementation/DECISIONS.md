@@ -503,6 +503,9 @@ The private dialler defaults to 30 seconds and retains the longer options.
 It rejects a quoted duration above the selection or below 30 seconds. The
 [duration controls](voice/API-CONTRACTS.md#6-duration-and-spend-bounds) use
 the destination answer for the talk clock and a separate unanswered timeout.
+The carrier request allows 90 seconds for pickup. The browser allows a further
+15 seconds for setup and status delivery. Voicemail or a carrier can answer
+or end the attempt earlier. The talk allowance stays separate.
 A simulated eight-second ring followed by a 30-second allowance stops at
 38 seconds from dial, including when answer confirmation arrives two seconds
 late. This result covers simulated provider events.

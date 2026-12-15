@@ -351,7 +351,7 @@ class TelnyxCallingAdapter:
                 "from": identity,
                 "to": destination,
                 # Ringing has its own deadline. A timeout ends this attempt.
-                "timeout_secs": 30,
+                "timeout_secs": 90,
                 "retry_on_timeout": False,
                 "time_limit_secs": bound,
                 "command_id": str(operation_reference),

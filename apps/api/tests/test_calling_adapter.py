@@ -310,7 +310,7 @@ class TestOutcomeClassification:
             correlation="abc",
         )
 
-        assert sent["timeout_secs"] == 30
+        assert sent["timeout_secs"] == 90
         assert sent["retry_on_timeout"] is False
         assert sent["time_limit_secs"] == adapter.settings.calling_max_call_seconds
         adapter.settings.calling_max_call_seconds = 50000
