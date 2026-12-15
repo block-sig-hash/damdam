@@ -529,9 +529,12 @@
     "preview": {
       "limit": "Durée maximale de l’appel",
       "minutes": "{minutes} min",
+      "seconds": "{seconds} secondes",
+      "ringing": "Le minuteur du navigateur démarre dès la composition du numéro et inclut la sonnerie.",
+      "durationMismatch": "La durée maximale proposée est invalide. Choisissez une autre durée pour actualiser le tarif.",
       "heading": "Avant d'appeler",
       "rate": "{amount} {currency} par minute",
-      "maximum": "Jusqu'à {amount} {currency} pour {minutes} min",
+      "maximum": "Jusqu'à {amount} {currency} pour {duration}",
       "identity": "Ils verront {number}",
       "identityUnknown": "Nous ne pouvons pas confirmer le numéro qu'ils verront",
       "available": "{amount} {currency} disponibles",

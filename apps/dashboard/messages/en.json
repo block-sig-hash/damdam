@@ -529,9 +529,12 @@
     "preview": {
       "limit": "Call time limit",
       "minutes": "{minutes} min",
+      "seconds": "{seconds} seconds",
+      "ringing": "The browser timer starts when you dial and includes ringing time.",
+      "durationMismatch": "The quoted time limit is invalid. Choose another limit to refresh the quote.",
       "heading": "Before you call",
       "rate": "{amount} {currency} per minute",
-      "maximum": "Up to {amount} {currency} for {minutes} min",
+      "maximum": "Up to {amount} {currency} for {duration}",
       "identity": "They will see {number}",
       "identityUnknown": "We cannot confirm the number they will see",
       "available": "{amount} {currency} available",
