@@ -74,3 +74,5 @@
 .confirm div { display:flex;gap:var(--space-2);margin-top:var(--space-5);flex-wrap:wrap }
 .confirm button { flex:1 }
 .confirm button:first-child { color:var(--ink);background:var(--color-gray-100) }
+
+.timer { font-variant-numeric: tabular-nums; font-size: 1.25rem; }

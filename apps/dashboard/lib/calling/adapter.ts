@@ -30,7 +30,14 @@ export type ProviderSession = {
   expiresAt: string;
 };
 
+export type DestinationStatus =
+  | { state: "waiting" | "ringing" }
+  | { state: "answered"; answeredAt: number }
+  | { state: "ended" };
+
 export type DialInstruction = {
+  /** Read-only status for this exact grant. Browser media can open before pickup. */
+  readDestination: () => Promise<DestinationStatus>;
   attemptId: string;
   destinationE164: string;
   correlation: string;
@@ -40,7 +47,7 @@ export type DialInstruction = {
 export type CallAdapterEvent =
   | { kind: "connecting" }
   | { kind: "ringing" }
-  | { kind: "answered" }
+  | { kind: "answered"; answeredAt: number }
   | { kind: "ended"; reason: string }
   | { kind: "failed"; reason: string };
 

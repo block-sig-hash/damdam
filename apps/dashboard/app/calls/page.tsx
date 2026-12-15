@@ -54,6 +54,27 @@ import {
 
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 const CURRENCY = "NGN";
+const MIN_CALL_SECONDS = 30;
+
+function TalkTimer({ answeredAt }: { answeredAt: number }) {
+  const t = useTranslations("calling.elapsed");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    // Recompute from the answer timestamp after a suspended tab wakes up.
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const elapsed = Math.max(0, Math.floor((now - answeredAt) / 1000));
+  const parts = [Math.floor(elapsed / 60), elapsed % 60];
+  return (
+    <p>
+      {t("label")}{" "}
+      <strong className={styles.timer} role="timer" aria-live="off" dir="ltr">
+        {parts.map(part => String(part).padStart(2, "0")).join(":")}
+      </strong>
+    </p>
+  );
+}
 
 export default function CallsPage() {
   const [session, setSession] = useState<ConsumerSession | null>(null);
@@ -185,7 +206,11 @@ function CallingArea({
   const t = useTranslations("calling");
   const [destination, setDestination] = useState("");
   const confirmation = useRef<HTMLDialogElement>(null);
-  const [requestedSeconds, setRequestedSeconds] = useState(600);
+  const [requestedSeconds, setRequestedSeconds] = useState(MIN_CALL_SECONDS);
+  const durationLabel = (seconds: number) =>
+    seconds % 60 === 0
+      ? t("preview.minutes", { minutes: seconds / 60 })
+      : t("preview.seconds", { seconds });
   const [eligibility, setEligibility] = useState<EligibilityView | null>(null);
   const [pricing, setPricing] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
@@ -274,7 +299,16 @@ function CallingArea({
     function priceDestination() {
       getEligibility({ destination, currency: CURRENCY, requestedSeconds })
         .then((view) => {
-          if (!cancelled) setEligibility(view);
+          if (cancelled) return;
+          if (
+            !Number.isSafeInteger(view.max_seconds) ||
+            view.max_seconds < MIN_CALL_SECONDS ||
+            view.max_seconds > requestedSeconds
+          ) {
+            setEligibilityError("invalid_duration");
+            return;
+          }
+          setEligibility(view);
         })
         .catch((caught) => {
           if (!cancelled) {
@@ -366,10 +400,16 @@ function CallingArea({
             {snapshot.maxChargeAmount && snapshot.currency && snapshot.maxSeconds && (
               <p>{t("preview.maximum", {
                 amount: snapshot.maxChargeAmount, currency: snapshot.currency,
-                minutes: snapshot.maxSeconds / 60,
+                duration: durationLabel(snapshot.maxSeconds),
               })}</p>
             )}
-            <p>{t("elapsed.estimate")}</p>
+            {snapshot.phase === "answered" && snapshot.answeredAt !== null &&
+              Number.isFinite(snapshot.answeredAt) && (
+                <>
+                  <TalkTimer key={snapshot.attemptId} answeredAt={snapshot.answeredAt} />
+                  <p>{t("elapsed.estimate")}</p>
+                </>
+              )}
             <p data-testid="calls-unload-note">{t("unsupported.leaving")}</p>
             <div>
               <button
@@ -419,24 +459,31 @@ function CallingArea({
               <select
                 id="calls-duration"
                 data-testid="calls-duration"
+                aria-describedby="calls-duration-note"
                 value={requestedSeconds}
                 onChange={(event) => {
                   setEligibility(null);
                   setRequestedSeconds(Number(event.target.value));
                 }}
               >
+                <option value={MIN_CALL_SECONDS}>{durationLabel(MIN_CALL_SECONDS)}</option>
                 {[1, 3, 5, 10, 15, 30, 60].map(minutes => (
                   <option key={minutes} value={minutes * 60}>
                     {t("preview.minutes", { minutes })}
                   </option>
                 ))}
               </select>
+              <p id="calls-duration-note">{t("preview.ringing")}</p>
               <section className={styles.preview} data-testid="calls-preview" aria-live="polite">
                 <h2>{t("preview.heading")}</h2>
                 {pricing ? (
                   <p>{t("preview.pricing")}</p>
                 ) : eligibilityError ? (
-                  <p data-testid="calls-preview-error">{t("preview.unavailable")}</p>
+                  <p data-testid="calls-preview-error">
+                    {eligibilityError === "invalid_duration"
+                      ? t("preview.durationMismatch")
+                      : t("preview.unavailable")}
+                  </p>
                 ) : eligibility ? (
                   <>
                     <p data-testid="calls-rate">
@@ -449,7 +496,7 @@ function CallingArea({
                       {t("preview.maximum", {
                         amount: eligibility.max_charge_amount,
                         currency: eligibility.currency,
-                        minutes: eligibility.max_seconds / 60,
+                        duration: durationLabel(eligibility.max_seconds),
                       })}
                     </p>
                     <p data-testid="calls-identity">
@@ -482,7 +529,7 @@ function CallingArea({
                     <p>{t("preview.maximum", {
                       amount: eligibility.max_charge_amount,
                       currency: eligibility.currency,
-                      minutes: eligibility.max_seconds / 60,
+                      duration: durationLabel(eligibility.max_seconds),
                     })}</p>
                   </>
                 )}

@@ -529,9 +529,12 @@
     "preview": {
       "limit": "Call time limit",
       "minutes": "{minutes} min",
+      "seconds": "{seconds} seconds",
+      "ringing": "Talk time starts when the recipient answers. Ringing is excluded.",
+      "durationMismatch": "The quoted time limit is invalid. Choose another limit to refresh the quote.",
       "heading": "Before you call",
       "rate": "{amount} {currency} per minute",
-      "maximum": "Up to {amount} {currency} for {minutes} min",
+      "maximum": "Up to {amount} {currency} for {duration}",
       "identity": "They will see {number}",
       "identityUnknown": "We cannot confirm the number they will see",
       "available": "{amount} {currency} available",
@@ -561,6 +564,7 @@
       "failed": "Call failed"
     },
     "elapsed": {
+      "label": "Talk time",
       "estimate": "Estimated. The final cost comes from our records, not this timer."
     },
     "unsupported": {

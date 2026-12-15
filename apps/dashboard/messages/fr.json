@@ -529,9 +529,12 @@
     "preview": {
       "limit": "Durée maximale de l’appel",
       "minutes": "{minutes} min",
+      "seconds": "{seconds} secondes",
+      "ringing": "Le temps de conversation commence quand le destinataire décroche. La sonnerie est exclue.",
+      "durationMismatch": "La durée maximale proposée est invalide. Choisissez une autre durée pour actualiser le tarif.",
       "heading": "Avant d'appeler",
       "rate": "{amount} {currency} par minute",
-      "maximum": "Jusqu'à {amount} {currency} pour {minutes} min",
+      "maximum": "Jusqu'à {amount} {currency} pour {duration}",
       "identity": "Ils verront {number}",
       "identityUnknown": "Nous ne pouvons pas confirmer le numéro qu'ils verront",
       "available": "{amount} {currency} disponibles",
@@ -561,6 +564,7 @@
       "failed": "Échec de l'appel"
     },
     "elapsed": {
+      "label": "Temps de conversation",
       "estimate": "Estimation. Le coût final provient de nos enregistrements, pas de ce compteur."
     },
     "unsupported": {

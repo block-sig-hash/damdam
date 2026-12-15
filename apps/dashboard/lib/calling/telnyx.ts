@@ -4,6 +4,9 @@ import {
   type CallClientAdapter, type DialInstruction, type ProviderSession,
 } from "./adapter";
 
+// Mirrors the destination timeout on the server, with transport headroom.
+const ANSWER_WAIT_MS = (90 + 15) * 1000;
+
 type Call = ReturnType<TelnyxRTC["newCall"]>;
 
 // Only the private dashboard can select this adapter. Authorization, credit
@@ -16,6 +19,8 @@ export class TelnyxBrowserAdapter implements CallClientAdapter {
   private call?: Call;
   private audio?: HTMLAudioElement;
   private deadline?: ReturnType<typeof setTimeout>;
+  private statusCheck?: ReturnType<typeof setTimeout>;
+  private awaitingAnswer = false;
   private generation = 0;
   private expires = 0;
   private cancelConnect?: () => void;
@@ -75,8 +80,10 @@ export class TelnyxBrowserAdapter implements CallClientAdapter {
         if (this.client !== client || !this.call || !call ||
             notification.type !== "callUpdate" || call.id !== this.call.id) return;
         switch (call.state) {
-          case "ringing": case "early": this.emit({kind:"ringing"}); break;
-          case "active": this.emit({kind:"answered"}); break;
+          // "active" only confirms browser media on the parked client leg.
+          case "ringing": case "early":
+            if (this.awaitingAnswer) this.emit({kind:"ringing"});
+            break;
           case "hangup": case "destroy": this.finish("remote_hangup", false); break;
         }
       });
@@ -107,8 +114,40 @@ export class TelnyxBrowserAdapter implements CallClientAdapter {
       await this.disconnect();
       throw new CallAdapterError("connection_failed");
     }
-    // Supplemental local cutoff. A browser timer cannot enforce billing.
-    this.deadline = setTimeout(() => this.finish("time_limit",true), maxSeconds * 1000);
+    // Bound stalled status reads independently of the funded talk time.
+    this.awaitingAnswer = true;
+    this.deadline = setTimeout(() => this.finish("no_answer", true), ANSWER_WAIT_MS);
+    this.scheduleStatusCheck(instruction, this.generation);
+  }
+
+  private scheduleStatusCheck(instruction: DialInstruction, generation: number) {
+    // Only one read in flight. Never issue a second Dial to learn the outcome.
+    this.statusCheck = setTimeout(async () => {
+      if (generation !== this.generation) return;
+      try {
+        const status = await instruction.readDestination();
+        if (generation !== this.generation) return;
+        if (status.state === "ended") return this.finish("remote_hangup", true);
+        if (status.state !== "answered") {
+          if (status.state === "ringing") this.emit({ kind: "ringing" });
+          this.scheduleStatusCheck(instruction, generation);
+          return;
+        }
+
+        this.awaitingAnswer = false;
+        clearTimeout(this.deadline);
+        // Deduct time already spent talking while the answer was in transit.
+        // A future timestamp must never grant more than the approved duration.
+        const now = Date.now();
+        const answeredAt = Math.min(now, status.answeredAt);
+        const remaining = instruction.maxSeconds * 1000 - (now - answeredAt);
+        if (!(remaining > 0)) return this.finish("time_limit", true);
+        this.deadline = setTimeout(() => this.finish("time_limit", true), remaining);
+        this.emit({ kind: "answered", answeredAt });
+      } catch {
+        if (generation === this.generation) this.finish("provider_error", true);
+      }
+    }, 1000);
   }
 
   private finish(reason:string, hangup:boolean) {
@@ -138,6 +177,8 @@ export class TelnyxBrowserAdapter implements CallClientAdapter {
     this.expires=0;
     this.cancelConnect?.();
     this.cancelConnect=undefined;
+    this.awaitingAnswer = false;
+    clearTimeout(this.statusCheck);
     clearTimeout(this.deadline);
     if (this.audio) this.audio.srcObject=null;
     this.audio=undefined;

@@ -9,7 +9,7 @@ import {
   type ChargeView,
 } from "../callingClient";
 import { rememberActiveCall, readActiveCall } from "../consumerSession";
-import { CallAdapterError, type CallClientAdapter, type CallAdapterEvent } from "./adapter";
+import { CallAdapterError, type CallClientAdapter, type CallAdapterEvent, type DestinationStatus } from "./adapter";
 
 /**
  * One consumer's browser call, from click to receipt (US-48, chunk V05).
@@ -437,6 +437,7 @@ export class BrowserCallSession {
         destinationE164: instruction.destination_e164,
         correlation: instruction.correlation,
         maxSeconds: instruction.max_seconds,
+        readDestination: () => this.readDestination(attempt, generation),
       });
       if (this.stale(generation)) {
         await this.stopOnServer(attempt.attempt_id, "client_disposed");
@@ -460,6 +461,35 @@ export class BrowserCallSession {
       };
       this.update({ attemptId: null, phase: "failed", failureCode: code });
     }
+  }
+
+  private async readDestination(grant: AttemptView, generation: number): Promise<DestinationStatus> {
+    if (this.stale(generation) || this.state.attemptId !== grant.attempt_id) {
+      return { state: "ended" };
+    }
+    let current: AttemptView;
+    try {
+      current = await getCall(grant.attempt_id, this.options.accessToken);
+    } catch (error) {
+      // Only retry a read. The adapter bounds the entire wait, including network loss.
+      if (error instanceof CallingApiError && (error.status === 0 || error.status >= 500)) {
+        return { state: "waiting" };
+      }
+      throw error;
+    }
+    if (
+      current.attempt_id !== grant.attempt_id ||
+      current.destination_e164 !== grant.destination_e164 ||
+      current.max_seconds !== grant.max_seconds
+    ) {
+      throw new CallAdapterError("quote_changed");
+    }
+    if (!LIVE_SERVER_STATES.has(current.state)) return { state: "ended" };
+    if (current.state === "ringing") return { state: "ringing" };
+    if (current.state !== "answered") return { state: "waiting" };
+    const answeredAt = Date.parse(current.answered_at ?? "");
+    if (!Number.isFinite(answeredAt)) throw new CallAdapterError("connection_failed");
+    return { state: "answered", answeredAt };
   }
 
   private adoptServerState(attempt: AttemptView): void {
@@ -505,13 +535,17 @@ export class BrowserCallSession {
     }
     switch (event.kind) {
       case "connecting":
-        this.update({ phase: "connecting" });
+        if (this.state.answeredAt === null) this.update({ phase: "connecting" });
         return;
       case "ringing":
-        this.update({ phase: "ringing" });
+        if (this.state.answeredAt === null && this.state.phase !== "ringing") {
+          this.update({ phase: "ringing" });
+        }
         return;
       case "answered":
-        this.update({ phase: "answered", answeredAt: this.now() });
+        if (this.state.answeredAt === null) {
+          this.update({ phase: "answered", answeredAt: event.answeredAt });
+        }
         return;
       case "ended":
         this.pending = null;

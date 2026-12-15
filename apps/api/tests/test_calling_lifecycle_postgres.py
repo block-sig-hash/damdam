@@ -498,19 +498,25 @@ class TestN10LateAndReorderedEvents:
         self, session, lifecycle, adapter, authorization, clock
     ):
         _user, attempt = _attempt(session, authorization, clock)
-        for kind, offset in (
-            ("call.initiated", 0),
-            ("call.ringing", 2),
-            ("call.answered", 5),
+        for kind, control, offset in (
+            ("call.initiated", "client-1", 0),
+            ("call.ringing", "client-1", 2),
+            ("call.answered", "client-1", 5),
+            ("call.ringing", "dest-1", 6),
+            ("call.answered", "dest-1", 8),
         ):
             adapter.parsed = _event(
-                attempt, kind, occurred_at=NOW + timedelta(seconds=offset)
+                attempt, kind, control_id=control,
+                occurred_at=NOW + timedelta(seconds=offset),
             )
             lifecycle.ingest(session, b"{}", {})
+            if offset == 5:
+                assert attempt.answered_at is None
+                assert attempt.state is AttemptState.RINGING
 
         session.refresh(attempt)
         assert attempt.state is AttemptState.ANSWERED
-        assert attempt.answered_at is not None
+        assert attempt.answered_at == NOW + timedelta(seconds=8)
 
 
 class TestN11LostOriginateResponse:
@@ -958,9 +964,11 @@ def test_renewal_cuts_off_both_legs_at_authorized_duration(
     )
 
 
-@pytest.mark.parametrize("budget", [5, 65])
+@pytest.mark.parametrize(
+    ("budget", "ring_seconds"), [(5, 8), (30, 8), (65, 8), (30, 89)]
+)
 def test_delayed_answer_deadline_survives_restart_without_minute_rounding(
-    session, adapter, authorization, clock, budget
+    session, adapter, authorization, clock, budget, ring_seconds
 ):
     from app.worker import _resolve_deadline
 
@@ -974,7 +982,20 @@ def test_delayed_answer_deadline_survives_restart_without_minute_rounding(
     session.commit()
     adapter.parsed = _event(attempt, "call.initiated")
     lifecycle.ingest(session, b"{}", {})
-    clock.advance(seconds=3)
+    adapter.parsed = _event(attempt, "call.answered", control_id="client-1")
+    lifecycle.ingest(session, b"{}", {})
+    assert attempt.answered_at is None
+    if ring_seconds > 60:
+        # Exercise a reservation renewal while the phone is still ringing.
+        clock.advance(seconds=60)
+        (renewal,) = charging.claim_due(session)
+        _resolve_deadline(session, charging, lifecycle, renewal)
+        session.commit()
+        assert not adapter.hangups
+        assert attempt.answered_at is None
+        clock.advance(seconds=ring_seconds - 60)
+    else:
+        clock.advance(seconds=ring_seconds)
     answer = clock()
     clock.advance(seconds=2)
     adapter.parsed = _event(
@@ -1019,3 +1040,20 @@ def test_answer_received_after_budget_does_not_bridge(
     assert not adapter.bridged
     assert sorted(adapter.hangups) == ["client-1", "dest-1"]
     assert attempt.stop_requested_at is not None
+
+@pytest.mark.parametrize("event_type", ["call.answered", "call.bridged"])
+def test_browser_media_alone_cannot_start_talk_time(
+    session, lifecycle, adapter, authorization, clock, event_type
+):
+    _, attempt = _attempt(session, authorization, clock)
+    for kind, control in [
+        ("call.initiated", "client-1"),
+        (event_type, "client-1"),
+        ("call.hangup", "dest-1"),
+        ("call.hangup", "client-1"),
+    ]:
+        adapter.parsed = _event(attempt, kind, control_id=control, occurred_at=clock())
+        lifecycle.ingest(session, b"{}", {})
+        clock.advance(seconds=1)
+    assert attempt.answered_at is None
+    assert attempt.state is AttemptState.FAILED

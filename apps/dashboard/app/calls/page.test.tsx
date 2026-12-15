@@ -47,8 +47,8 @@ const ELIGIBILITY: EligibilityView = {
   destination_kind: "fixed",
   identity_e164: "+2348000000001",
   currency: "NGN",
-  max_seconds: 600,
-  max_charge_amount: "1200.00",
+  max_seconds: 30,
+  max_charge_amount: "60.00",
   rate_per_minute_amount: "120.00",
   setup_amount: "0.00",
   available_amount: "5000.00",
@@ -365,13 +365,45 @@ describe("AC-48.3 — what the surface says", () => {
   });
 });
 
-it("refreshes the maximum and available funds for a shorter call", async () => {
+it("starts at 30 seconds and quotes that limit before confirmation", async () => {
   signInAsConsumer();
+  render(<CallsPage />);
+  expect(await screen.findByTestId("calls-duration")).toHaveValue("30");
+  fireEvent.change(screen.getByTestId("calls-destination"), {
+    target: { value: ELIGIBILITY.destination_e164 },
+  });
+  await screen.findByTestId("calls-rate");
+  expect(getEligibility).toHaveBeenLastCalledWith({
+    destination: ELIGIBILITY.destination_e164, currency: "NGN", requestedSeconds: 30,
+  });
+  expect(screen.getByTestId("calls-preview")).toHaveTextContent("60.00 NGN for 30 seconds");
+  expect(authorizeCall).not.toHaveBeenCalled();
+});
+
+it.each([0, 29, 30.5, 600])("rejects a mismatched %s-second pilot quote", async (seconds) => {
+  signInAsConsumer();
+  getEligibility.mockResolvedValueOnce({ ...ELIGIBILITY, max_seconds: seconds });
   render(<CallsPage />);
   fireEvent.change(await screen.findByTestId("calls-destination"), {
     target: { value: ELIGIBILITY.destination_e164 },
   });
+  expect(await screen.findByTestId("calls-preview-error")).toHaveTextContent("time limit");
+  expect(screen.getByTestId("calls-place")).toBeDisabled();
+  expect(authorizeCall).not.toHaveBeenCalled();
+});
+
+it("refreshes the maximum and available funds for a shorter call", async () => {
+  signInAsConsumer();
+  getEligibility.mockResolvedValueOnce({
+    ...ELIGIBILITY, max_seconds: 600, max_charge_amount: "1200.00",
+  });
+  render(<CallsPage />);
+  fireEvent.change(await screen.findByTestId("calls-duration"), { target: {value:"600"} });
+  fireEvent.change(await screen.findByTestId("calls-destination"), {
+    target: { value: ELIGIBILITY.destination_e164 },
+  });
   await screen.findByTestId("calls-rate");
+  expect(screen.getByTestId("calls-preview")).toHaveTextContent("1200.00 NGN for 10 min");
   getEligibility.mockResolvedValueOnce({
     ...ELIGIBILITY, max_seconds: 60, max_charge_amount: "120.00",
   });
@@ -400,6 +432,22 @@ it("places a handset under the keys and requires confirmation before connecting"
   Object.assign(dialog, {showModal: open});
   fireEvent.click(call);
   expect(open).toHaveBeenCalledOnce();
-  expect(dialog.textContent).toContain("1200.00 NGN");
+  expect(dialog.textContent).toContain("60.00 NGN for 30 seconds");
   expect(authorizeCall).not.toHaveBeenCalled();
+});
+
+it.each(["ringing", "answered"])("shows only confirmed talk time for a %s attempt", async (state) => {
+  signInAsConsumer();
+  window.sessionStorage.setItem("damdam_consumer_active_call:user-1", ATTEMPT.attempt_id);
+  vi.mocked(client.getCall).mockResolvedValueOnce({
+    ...ATTEMPT, state,
+    answered_at: state === "answered" ? new Date(Date.now() - 8000).toISOString() : null,
+  });
+  render(<CallsPage />);
+  await screen.findByText(state === "answered" ? "On the call" : "Ringing…");
+  if (state === "answered") {
+    expect(screen.getByRole("timer")).toHaveTextContent("00:08");
+  } else {
+    expect(screen.queryByRole("timer")).toBeNull();
+  }
 });

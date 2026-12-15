@@ -130,9 +130,21 @@ identifiers; do not issue a second Dial based only on elapsed time.
 
 ## 6. Duration and spend bounds
 
-For a Call Control leg created by Dial, `time_limit_secs` runs from answer,
-hangs up the leg at the limit and has a documented maximum/default of 14400
-seconds. Set it on every server-created leg from the reservation.
+The [Telnyx Dial contract](https://developers.telnyx.com/api-reference/call-commands/dial)
+was checked on 15 December 2026. DamDam requests 90 seconds to answer
+(`timeout_secs`) and disables retries on timeout (`retry_on_timeout=false`).
+The separate `time_limit_secs` runs from answer. DamDam caps that value at
+the shortest of the reserved talk time, configured ceiling and four hours.
+Telnyx documents a four-hour default and a twelve-hour maximum. The actual
+disconnect time on this account still needs verification.
+
+Only destination events can set the attempt's answer timestamp. A browser
+media connection can open while the recipient's phone is still ringing.
+The private browser checks the original attempt until answer or termination,
+with at most one read in flight. It allows 105 seconds for setup, ringing and
+status delivery, then stops an unconfirmed call. On pickup it subtracts time
+already elapsed since the server's answer timestamp from the talk allowance.
+Worker and carrier controls remain necessary if browser timers are suspended.
 
 The selected parked client leg was not created with Dial. Public documentation
 does not expose an equivalent provider-enforced duration on that leg or state
