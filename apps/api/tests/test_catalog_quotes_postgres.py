@@ -499,6 +499,20 @@ class TestDeviceEligibility:
 
 
 class TestQuotes:
+    def test_quote_survives_database_timezone_change(self, session, service):
+        _, _, product = _sellable_data_product(session, service)
+        session.exec(text("SET LOCAL TIME ZONE 'UTC'"))
+        quote, _ = service.issue_quote(
+            session, "NG", "NGN", [LineRequest(product.id)], ESIM_PHONE
+        )
+        quote_id = quote.id
+        session.commit()
+        session.exec(text("SET LOCAL TIME ZONE 'Africa/Lagos'"))
+        session.expire_all()
+        loaded = service.load_for_redemption(session, quote_id)
+        assert loaded.issued_at.utcoffset() == timedelta(hours=1)
+        assert loaded.issued_at == NOW
+
     def test_a_quote_pins_the_price_version_it_was_made_from(self, session, service):
         entity, _, product = _sellable_data_product(session, service)
         quote, items = service.issue_quote(
@@ -546,7 +560,7 @@ class TestQuotes:
         )
         session.commit()
 
-        expiry = quote.expires_at.replace(tzinfo=timezone.utc)
+        expiry = quote.expires_at.astimezone(timezone.utc)
         clock.value = expiry - timedelta(seconds=1)
         assert service.load_for_redemption(session, quote.id).id == quote.id
 

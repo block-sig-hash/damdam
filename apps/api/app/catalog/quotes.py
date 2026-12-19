@@ -21,7 +21,7 @@ client can name, a client can change.
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any
@@ -223,8 +223,10 @@ def canonical_payload(quote: Quote, items: list[QuoteItem]) -> str:
             "tax_configuration": quote.tax_configuration_reference,
             "fee": _amount(quote.fee_amount, quote.currency),
             "total": _amount(quote.total_amount, quote.currency),
-            "issued_at": quote.issued_at.isoformat(),
-            "expires_at": quote.expires_at.isoformat(),
+            # PostgreSQL returns timestamptz in the session's time zone.
+            # Use the same UTC representation before and after a round trip.
+            "issued_at": quote.issued_at.astimezone(timezone.utc).isoformat(),
+            "expires_at": quote.expires_at.astimezone(timezone.utc).isoformat(),
             "items": sorted(
                 (
                     {
