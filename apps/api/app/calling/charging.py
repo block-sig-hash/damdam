@@ -81,7 +81,7 @@ from app.ledger.models import (
     ReservationState,
 )
 from app.ledger.service import LedgerService, Posting
-from app.money import round_money
+from app.money import MONEY_PRECISION, MONEY_SCALE, currency_exponent, round_money
 from app.refunds.models import ExceptionItem, ExceptionKind
 
 
@@ -557,6 +557,17 @@ class CallChargingService:
         An observation we cannot attach to an attempt is kept and queued: a
         charge we cannot explain is exactly the one worth looking at.
         """
+        # Providers report fractions of a cent. Preserve each component at
+        # database precision for replay checks and round only the final sum.
+        currency_exponent(currency)
+        if (
+            not isinstance(amount, Decimal)
+            or not amount.is_finite()
+            or amount.adjusted() >= MONEY_PRECISION - MONEY_SCALE
+            or amount != amount.quantize(Decimal(1).scaleb(-MONEY_SCALE))
+        ):
+            raise ChargingError("invalid_supplier_cost_precision")
+
         self._lock(
             session,
             f"call-supplier-cost:{provider}:{provider_reference}:{component.value}",
@@ -578,7 +589,7 @@ class CallChargingService:
                 existing.attempt_id != expected_attempt_id
                 or existing.leg_id != (leg.id if leg is not None else None)
                 or existing.currency != currency
-                or existing.amount != round_money(amount, currency)
+                or existing.amount != amount
                 or existing.billable_seconds != billable_seconds
             ):
                 raise ChargingError(
@@ -600,7 +611,7 @@ class CallChargingService:
             provider_reference=provider_reference,
             component=component,
             currency=currency,
-            amount=round_money(amount, currency),
+            amount=amount,
             billable_seconds=billable_seconds,
             occurred_at=occurred_at,
             recorded_at=self.clock(),

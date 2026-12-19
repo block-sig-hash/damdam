@@ -1158,3 +1158,211 @@ def test_cost_expiry_before_start_prevents_new_spend_and_allows_release(
     assert not service.consume_grant(session, attempt.id)
     service.stop(session, user, attempt.id)
     assert ledger.available(session, credit) == Decimal("10000")
+
+
+def test_owner_pilot_scoped_funding_and_expiry(session, clock, ledger):
+    from app.calling.owner import OwnerPilot
+
+    user, other = _user(session), _user(session)
+    user.email = "hello@damdam.tel"
+    pilot = OwnerPilot(
+        user.id,
+        "+2348031234567",
+        "+2348031234568",
+        clock() + timedelta(minutes=30),
+        clock=clock,
+    )
+    with pytest.raises(CallAuthorizationError):
+        pilot.prepare(session, other)
+    for _ in range(2):
+        pilot.prepare(session, user)
+        session.commit()
+    for person, number in [(other, pilot.number), (user, pilot.caller)]:
+        with pytest.raises(CallAuthorizationError):
+            pilot.quote(session, person, number)
+    quote = pilot.quote(session, user, pilot.number)
+    assert quote.available_amount == quote.max_charge_amount == Decimal("0.50")
+    assert quote.rate_per_minute_amount == Decimal("0.50")
+    assert quote.max_seconds == 30
+    assert not session.exec(select(Reservation)).all()
+    clock.advance(minutes=31)
+    with pytest.raises(CallAuthorizationError):
+        pilot.claim(session, user, pilot.number)
+
+
+def test_owner_pilot_concurrent_click_and_replay(engine, session, clock):
+    from app.calling.owner import OwnerPilot
+
+    user = _user(session)
+    user.email = "hello@damdam.tel"
+    owner = user.id
+    pilot = OwnerPilot(
+        owner,
+        "+2348031234567",
+        "+2348031234568",
+        clock() + timedelta(minutes=30),
+        clock=clock,
+    )
+    pilot.prepare(session, user)
+    session.commit()
+    barrier = Barrier(2)
+
+    def click(wait):
+        with Session(engine) as db:
+            if wait:
+                barrier.wait()
+            try:
+                attempt = pilot.claim(db, db.get(User, owner), pilot.number)
+                db.commit()
+                return attempt.id
+            except CallAuthorizationError:
+                return None
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(click, [True, True]))
+    assert results.count(None) == 1
+    assert click(False) is None
+    attempt = session.exec(select(CallAttempt)).one()
+    assert attempt.client_credential_id is None
+    assert attempt.identity_e164 == pilot.caller
+    assert attempt.e164_destination == pilot.number
+    assert attempt.max_seconds == 30
+    assert attempt.max_charge_amount == Decimal("0.50")
+    assert len(session.exec(select(Reservation)).all()) == 1
+
+
+def test_owner_pilot_audio_needs_auth_and_answer(engine, session, monkeypatch):
+    import base64
+    import time
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.auth.models import utc_now
+    from app.auth.tokens import InvalidRefreshTokenError
+    from app.calling.charging import CallChargingService
+    from app.calling.owner import OwnerPilot
+    from app.calling.owner_media import MEDIA, MediaDial
+    from app.calling.owner_relay import ORIGIN, Relay, service
+
+    user = _user(session)
+    user.email = "hello@damdam.tel"
+    pilot = OwnerPilot(
+        user.id, "+2348031234567", "+2348031234568", utc_now() + timedelta(minutes=10)
+    )
+    pilot.prepare(session, user)
+    owner_id, version = user.id, user.auth_version
+    session.commit()
+
+    def decode(token, now):
+        if token != "owner":
+            raise InvalidRefreshTokenError()
+        return SimpleNamespace(
+            user_id=owner_id, auth_version=version, session_id=uuid4()
+        )
+
+    api = FastAPI()
+    api.state.session_factory = lambda: Session(engine)
+    api.state.otp_service = SimpleNamespace(
+        tokens=SimpleNamespace(decode_access_identity=decode)
+    )
+    api.state.pin_service = SimpleNamespace(clock=utc_now)
+    api.state.call_charging_service = CallChargingService(pilot.ledger)
+    adapter = MediaDial(pilot, "123", "synthetic")
+    relay = Relay(api, pilot, adapter)
+    sent = []
+
+    def send(url, **kwargs):
+        sent.append(url)
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "data": {
+                    "call_control_id": "leg",
+                    "call_session_id": "sess",
+                    "call_leg_id": "id",
+                }
+            },
+        )
+
+    monkeypatch.setattr(httpx, "post", send)
+    headers = {"origin": ORIGIN, "host": "app.damdam.tel"}
+    with TestClient(service(relay)) as client:
+        path = "/v1/owner/quote"
+        data = {"destination": pilot.number}
+        assert client.post(path, json=data, headers=headers).status_code == 404
+        response = client.post(
+            path, json=data, headers=headers | {"authorization": "Bearer owner"}
+        )
+        assert response.json()["max_charge_amount"] == "0.50"
+        assert "synthetic" not in response.text
+        ws_path = "/v1/owner/audio"
+        dial = data | {
+            "action": "dial",
+            "token": "owner",
+            "amount": "0.50",
+            "seconds": 30,
+        }
+        for bad in [{"token": "other"}, {"destination": pilot.caller}, {"seconds": 31}]:
+            with client.websocket_connect(ws_path, headers=headers) as browser:
+                browser.send_json(dial | bad)
+                with pytest.raises(WebSocketDisconnect):
+                    while True:
+                        browser.receive_json()
+        assert not sent
+        with client.websocket_connect(ws_path, headers=headers) as browser:
+            browser.send_json(dial)
+            msg = browser.receive_json()
+            assert msg["phase"] == "ringing"
+            with (
+                pytest.raises(WebSocketDisconnect),
+                client.websocket_connect(
+                    MEDIA + "?ticket=bad", headers={"host": "api.damdam.tel"}
+                ),
+            ):
+                pass
+            with client.websocket_connect(
+                MEDIA + "?ticket=" + adapter.ticket, headers={"host": "api.damdam.tel"}
+            ) as phone:
+                phone.send_json(
+                    {
+                        "event": "start",
+                        "start": {
+                            "call_control_id": "leg",
+                            "call_session_id": "sess",
+                            "media_format": {
+                                "encoding": "PCMU",
+                                "sample_rate": 8000,
+                                "channels": 1,
+                            },
+                        },
+                    }
+                )
+                time.sleep(0.1)
+                assert not relay.speaking
+                with Session(engine) as db:
+                    attempt = db.get(CallAttempt, UUID(msg["id"]))
+                    assert attempt.grant_consumed_at
+                    pilot.authorization.advance(
+                        db, attempt, AttemptState.ANSWERED, answered_at=utc_now()
+                    )
+                    db.commit()
+                assert browser.receive_json()["phase"] == "answered"
+                sample = bytes(range(160))
+                browser.send_bytes(sample)
+                media = phone.receive_json()
+                assert base64.b64decode(media["media"]["payload"]) == sample
+                phone.send_json(media)
+                assert browser.receive_bytes() == sample
+                phone.send_json({"event": "stop"})
+                assert browser.receive_json()["phase"] == "ended"
+                for _ in range(50):
+                    if len(sent) == 2:
+                        break
+                    time.sleep(0.02)
+        assert len(sent) == 2
+        assert sent[1].endswith("/leg/actions/hangup")

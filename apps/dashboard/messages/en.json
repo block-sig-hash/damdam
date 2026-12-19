@@ -540,6 +540,7 @@
       "minutes": "{minutes} min",
       "seconds": "{seconds} seconds",
       "ringing": "Talk time starts when the recipient answers. Ringing is excluded.",
+      "ownerPilot": "One test call. Allow 90 seconds for pickup and up to 30 seconds of talk. An answered call uses $0.50 of test credit per started minute. No recording or automatic retry.",
       "durationMismatch": "The quoted time limit is invalid. Choose another limit to refresh the quote.",
       "heading": "Before you call",
       "rate": "{amount} {currency} per minute",
