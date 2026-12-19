@@ -540,6 +540,7 @@
       "minutes": "{minutes} min",
       "seconds": "{seconds} secondes",
       "ringing": "Le temps de conversation commence quand le destinataire décroche. La sonnerie est exclue.",
+      "ownerPilot": "Un appel test. Délai de réponse de 90 secondes et conversation de 30 secondes au maximum. Chaque minute commencée après réponse utilise 0,50 $ de crédit test. Aucun enregistrement ni rappel automatique.",
       "durationMismatch": "La durée maximale proposée est invalide. Choisissez une autre durée pour actualiser le tarif.",
       "heading": "Avant d'appeler",
       "rate": "{amount} {currency} par minute",

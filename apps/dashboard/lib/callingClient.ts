@@ -68,6 +68,7 @@ export type AttemptView = {
 };
 
 export type EligibilityView = {
+  transport?: "owner-media";
   destination_e164: string;
   destination_country: string;
   destination_kind: string;

@@ -1,5 +1,6 @@
 "use client";
 
+import { OwnerAudio, ownerQuote } from "@/lib/calling/ownerAudio";
 import styles from "./calls.module.css";
 import {PhonePad} from "@/components/PhonePad";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -254,6 +255,8 @@ function CallingArea({
   const [history, setHistory] = useState<AttemptView[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<CallSnapshot | null>(null);
+  const ownerAudio = useRef<OwnerAudio | null>(null);
+  const [usingOwnerAudio, setUsingOwnerAudio] = useState(false);
   const callRef = useRef<BrowserCallSession | null>(null);
   const support = useMemo(() => mediaSupport(), []);
   const deviceId = useMemo(() => readOrCreateCallingDeviceId(), []);
@@ -283,6 +286,7 @@ function CallingArea({
     }, 0);
 
     const leave = () => {
+      ownerAudio.current?.stop();
       // Best effort only. V03's cutoff is what bounds the spend.
       call.releaseOnUnload().catch(() => undefined);
     };
@@ -291,6 +295,7 @@ function CallingArea({
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("pagehide", leave);
+      ownerAudio.current?.stop();
       call.dispose();
       callRef.current = null;
     };
@@ -336,7 +341,8 @@ function CallingArea({
     }, 0);
 
     function priceDestination() {
-      getEligibility({ destination, currency, requestedSeconds })
+      ownerQuote(session.accessToken, destination, currency)
+        .then(offer => offer ?? getEligibility({ destination, currency, requestedSeconds }))
         .then((view) => {
           if (cancelled) return;
           if (view.currency !== currency || view.destination_e164 !== destination) {
@@ -368,7 +374,7 @@ function CallingArea({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [destination, requestedSeconds, refreshQuote, refreshKey, currency]);
+  }, [destination, requestedSeconds, refreshQuote, refreshKey, currency, session.accessToken]);
 
   const live =
     snapshot !== null &&
@@ -414,6 +420,7 @@ function CallingArea({
               type="button"
               data-testid="calls-sign-out"
               onClick={() => {
+                ownerAudio.current?.stop();
                 const call = callRef.current;
                 if (!call) {
                   onSignOut();
@@ -500,6 +507,7 @@ function CallingArea({
                 data-testid="calls-mute"
                 aria-pressed={snapshot.muted}
                 onClick={() => {
+                  if (ownerAudio.current) return ownerAudio.current.mute(!snapshot.muted);
                   callRef.current?.setMuted(!snapshot.muted).catch(() => undefined);
                 }}
               >
@@ -509,6 +517,7 @@ function CallingArea({
                 type="button"
                 data-testid="calls-hang-up"
                 onClick={() => {
+                  if (ownerAudio.current) return ownerAudio.current.stop();
                   callRef.current
                     ?.hangup()
                     .catch(() => undefined);
@@ -517,7 +526,7 @@ function CallingArea({
                 {t("action.hangUp")}
               </button>
             </div>
-            <div className={styles.keypad} role="group" aria-label={t("action.keypad")}>
+            {!usingOwnerAudio && <div className={styles.keypad} role="group" aria-label={t("action.keypad")}>
               {DIGITS.map((digit) => (
                 <button
                   key={digit}
@@ -530,7 +539,7 @@ function CallingArea({
                   {digit}
                 </button>
               ))}
-            </div>
+            </div>}
           </section>
         ) : (
           <section className={styles.setup} data-testid="calls-setup">
@@ -601,6 +610,7 @@ function CallingArea({
                 <h2 id="confirm-call-title">{t("action.confirmCall")}</h2>
                 {eligibility && (
                   <>
+                    {eligibility.transport === "owner-media" && <p>{t("preview.ownerPilot")}</p>}
                     <p dir="ltr"><strong>{eligibility.destination_e164}</strong></p>
                     <p>{t("preview.maximum", {
                       amount: eligibility.max_charge_amount,
@@ -616,6 +626,22 @@ function CallingArea({
                   <button type="button" disabled={!callable} onClick={() => {
                     if (!eligibility || !callable) return;
                     confirmation.current?.close();
+                    if (eligibility.transport === "owner-media") {
+                      if (ownerAudio.current) return;
+                      setUsingOwnerAudio(true);
+                      const audio = new OwnerAudio(session.accessToken, eligibility, next => {
+                        setSnapshot(next);
+                        if (next.phase === "ended" || next.phase === "failed") {
+                          ownerAudio.current = null;
+                          setUsingOwnerAudio(false);
+                          setEligibility(null);
+                          setRefreshKey(k => k + 1);
+                        }
+                      });
+                      ownerAudio.current = audio;
+                      void audio.start();
+                      return;
+                    }
                     callRef.current?.place(
                       destination, eligibility.max_seconds, eligibility.max_charge_amount, currency,
                     ).catch(() => undefined);
