@@ -1924,7 +1924,7 @@ destination country fails at startup.
 | `POST /v1/calls/{attempt_id}/start` | member session | The dial instruction for one attempt |
 | `POST /v1/calls/{attempt_id}/stop` | member session | End a call. Works with calling disabled |
 | `GET /v1/calls/{attempt_id}` | member session | One attempt's current state |
-| `GET /v1/calls` | member session | This caller's calls, in one scope |
+| `GET /v1/calls` | member session | This caller's calls in one scope. Optional `balance_currency=NGN` includes personal credit |
 | `POST /v1/webhooks/calling/events` | provider signature | Signed provider events, applied at most once |
 
 ### Authorization and dialling are two steps, deliberately
@@ -1933,6 +1933,14 @@ A client that holds a grant does not thereby hold the means to place a call, and
 a client that holds a provider token cannot choose what to spend it on. Splitting
 them is the whole point: V01 found no per-destination scope inside a provider
 token, so the destination has to be bound somewhere the token cannot reach.
+
+Personal history accepts an optional uppercase `balance_currency` supported by
+the ledger. The response then includes `personal_balance` with `currency` and
+`available_amount` (a decimal string after holds). A missing account has zero
+available credit. This read creates no account or reservation and needs no
+destination. Omitting the query omits the field. Combining it with
+`organization_id` or requesting an unsupported currency returns 422.
+A balance alone never authorizes a call.
 
 `POST /calls/authorize` returns an attempt and **no provider material**. `POST
 /calls/{id}/start` returns the destination and a correlation string and **no

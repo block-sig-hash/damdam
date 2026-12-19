@@ -5033,7 +5033,9 @@ paths:
 
         would put a member''s personal calls in front of whoever can see the
 
-        organization''s.'
+        organization''s. Optional balance_currency includes available personal
+
+        service credit for that currency on personal history only.'
       operationId: list_calls_v1_calls_get
       security:
       - HTTPBearer: []
@@ -5056,6 +5058,15 @@ paths:
           minimum: 1
           default: 50
           title: Limit
+      - name: balance_currency
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[A-Z]{3}$
+          - type: 'null'
+          title: Balance Currency
       responses:
         '200':
           description: Successful Response
@@ -5509,6 +5520,10 @@ components:
             $ref: '#/components/schemas/AttemptResponse'
           type: array
           title: Attempts
+        personal_balance:
+          anyOf:
+          - $ref: '#/components/schemas/PersonalBalanceResponse'
+          - type: 'null'
       type: object
       required:
       - attempts
@@ -9146,6 +9161,19 @@ components:
       description: "A service recipient.\n\nCarries no role and no permissions, because\
         \ a person has none \u2014 the field\nwould be the first step towards an import\
         \ that grants access."
+    PersonalBalanceResponse:
+      properties:
+        currency:
+          type: string
+          title: Currency
+        available_amount:
+          type: string
+          title: Available Amount
+      type: object
+      required:
+      - currency
+      - available_amount
+      title: PersonalBalanceResponse
     Platform:
       type: string
       enum:

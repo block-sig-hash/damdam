@@ -267,9 +267,13 @@ export async function getCall(
   return callingRequest<AttemptView>(`/calls/${attemptId}`, { accessToken });
 }
 
-export async function listCalls(limit = 20): Promise<AttemptView[]> {
-  const response = await callingRequest<{ attempts: AttemptView[] }>(
-    `/calls?limit=${limit}`,
-  );
-  return response.attempts;
+export type CallHistoryView = {
+  attempts: AttemptView[];
+  personal_balance?: { currency: string; available_amount: string };
+};
+
+export function listCalls(limit = 20, balanceCurrency?: string): Promise<CallHistoryView> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (balanceCurrency) query.set("balance_currency", balanceCurrency);
+  return callingRequest<CallHistoryView>(`/calls?${query}`);
 }

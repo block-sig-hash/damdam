@@ -119,8 +119,16 @@ class ChargeView(BaseModel):
     settled_at: datetime | None = None
 
 
+class PersonalBalanceResponse(BaseModel):
+    currency: str
+    available_amount: str
+
+
 class AttemptListResponse(BaseModel):
     attempts: list[AttemptResponse]
+    personal_balance: PersonalBalanceResponse | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class StartResponse(BaseModel):

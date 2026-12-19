@@ -23,12 +23,12 @@ it.each(["/v1", "https://api.example.test/v1"])(
     expect(request).not.toHaveBeenCalled();
     await requestConsumerSignIn("pilot@example.test", "en");
     await confirmConsumerSignIn("test-only");
-    await listCalls();
+    await listCalls(20, "NGN");
 
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       base + "/auth/email/login/request",
       base + "/auth/email/login/confirm",
-      base + "/calls?limit=20",
+      base + "/calls?limit=20&balance_currency=NGN",
     ]);
     for (const [, options] of request.mock.calls) {
       expect(options?.credentials).toBe("same-origin");

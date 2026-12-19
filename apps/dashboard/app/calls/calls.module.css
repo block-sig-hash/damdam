@@ -33,6 +33,8 @@
 .actions button[aria-pressed=true], .actions button:hover, .keypad button:hover {
   background: var(--color-primary-100);
 }
+.personal .actions { gap: var(--space-3); }
+.amount { color: var(--ink); font-size: var(--type-body-large-size); font-variant-numeric: tabular-nums; }
 .personal, .history {
   padding-block: var(--space-4);
   font-size: var(--type-caption-size);

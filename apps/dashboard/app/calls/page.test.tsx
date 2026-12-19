@@ -88,7 +88,7 @@ beforeEach(() => {
     value: { getUserMedia: vi.fn() },
   });
   getEligibility.mockResolvedValue(ELIGIBILITY);
-  listCalls.mockResolvedValue([]);
+  listCalls.mockResolvedValue({ attempts: [] });
 });
 
 afterEach(() => {
@@ -275,7 +275,7 @@ describe("AC-48.3 — what the surface says", () => {
 
   it("never renders a missing cost as zero", async () => {
     signInAsConsumer();
-    listCalls.mockResolvedValue([
+    listCalls.mockResolvedValue({ attempts: [
       {
         ...ATTEMPT,
         attempt_id: "settled",
@@ -298,7 +298,7 @@ describe("AC-48.3 — what the surface says", () => {
         answered_at: null,
         charge: null,
       },
-    ]);
+    ] });
 
     render(<CallsPage />);
 
@@ -450,4 +450,30 @@ it.each(["ringing", "answered"])("shows only confirmed talk time for a %s attemp
   } else {
     expect(screen.queryByRole("timer")).toBeNull();
   }
+});
+
+it("shows available personal credit before typing a number, without requesting a quote", async () => {
+  signInAsConsumer();
+  listCalls.mockResolvedValueOnce({
+    attempts: [],
+    personal_balance: {currency: "NGN", available_amount: "93.12"},
+  });
+  render(<CallsPage />);
+  expect(await screen.findByTestId("personal-available")).toHaveTextContent("93.12 NGN");
+  expect(getEligibility).not.toHaveBeenCalled();
+  expect(authorizeCall).not.toHaveBeenCalled();
+  expect(screen.getByTestId("calls-personal")).toHaveTextContent("Top-ups are unavailable");
+});
+
+it("never treats an unavailable balance as zero and can refresh it", async () => {
+  signInAsConsumer();
+  listCalls.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+    attempts: [],
+    personal_balance: {currency: "NGN", available_amount: "0.00"},
+  });
+  render(<CallsPage />);
+  await screen.findByText("Balance unavailable");
+  expect(screen.queryByTestId("personal-available")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "Refresh balance"}));
+  expect(await screen.findByTestId("personal-available")).toHaveTextContent("0.00 NGN");
 });
