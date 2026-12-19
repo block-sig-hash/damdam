@@ -552,3 +552,33 @@ it("preserves the destination timestamp through duplicate and reordered notifica
   adapter.emit({kind:"ringing"});
   expect(session.snapshot()).toMatchObject({ phase:"answered", answeredAt:800 });
 });
+
+it("binds the selected currency to the attempt even on an ambiguous retry", async () => {
+  const { session } = build();
+  authorizeCall.mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({...ATTEMPT,currency:"USD"});
+  await session.place(ATTEMPT.destination_e164, 600, "1200.00", "USD");
+  await session.retry();
+  const [first,second] = authorizeCall.mock.calls;
+  expect(first[0].currency).toBe("USD");
+  expect(second[0]).toMatchObject({currency:"USD",idempotencyKey:first[0].idempotencyKey});
+  expect(startCall).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the original USD quote on a user retry after an adapter failure", async () => {
+  const { adapter, session } = build();
+  authorizeCall.mockResolvedValue({...ATTEMPT, currency:"USD"});
+  await session.place(ATTEMPT.destination_e164, 600, "1200.00", "USD");
+  adapter.emit({kind:"failed", reason:"connection_failed"});
+  await vi.waitFor(() => expect(session.snapshot().phase).toBe("failed"));
+  await session.retry();
+  expect(authorizeCall).toHaveBeenCalledTimes(2);
+  expect(authorizeCall.mock.calls[1][0].currency).toBe("USD");
+});
+
+it("does not start an NGN hold returned for a USD call", async () => {
+  const { session } = build();
+  await session.place(ATTEMPT.destination_e164, 600, "1200.00", "USD");
+  expect(startCall).not.toHaveBeenCalled();
+  expect(stopCall).toHaveBeenCalledOnce();
+  expect(session.snapshot().failureCode).toBe("quote_changed");
+});

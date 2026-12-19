@@ -78,3 +78,48 @@
 .confirm button:first-child { color:var(--ink);background:var(--color-gray-100) }
 
 .timer { font-variant-numeric: tabular-nums; font-size: 1.25rem; }
+
+.actions .currencies {
+  gap: 0;
+  width: fit-content;
+  padding: 3px;
+  border-radius: var(--radius-button);
+  background: var(--color-gray-50);
+}
+.currencies button { padding-inline: var(--space-3); font-weight: 700; }
+.currencies button[aria-pressed=true], .amounts input:checked + span {
+  background: var(--ink);
+  color: var(--color-white);
+}
+.topUpToggle {
+  margin-block: var(--space-2);
+  background: var(--color-primary-100);
+  color: var(--ink);
+}
+.topUpToggle:hover { text-decoration: underline; }
+.topUp { max-width: 32rem; margin-bottom: var(--space-3); }
+.topUp fieldset { min-inline-size: 0; padding: 0; margin: 0; border: none; }
+.topUp legend { padding: 0; font-weight: 700; }
+.amounts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+}
+.amounts label { position: relative; cursor: pointer; }
+.amounts input { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.amounts span {
+  display: grid;
+  place-items: center;
+  min-height: var(--min-touch-target);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-button);
+  font-size: var(--type-body-size);
+  font-weight: 700;
+  color: var(--ink);
+}
+.amounts input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+.amounts input:hover + span { text-decoration: underline; }
+@media (max-width: 359px) {
+  .amounts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

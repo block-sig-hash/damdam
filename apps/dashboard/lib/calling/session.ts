@@ -91,6 +91,7 @@ const LIVE_SERVER_STATES = new Set([
 ]);
 
 type PendingCall = {
+  currency: string;
   destination: string;
   idempotencyKey: string;
   requestedSeconds?: number;
@@ -189,7 +190,12 @@ export class BrowserCallSession {
     }
   }
 
-  async place(destination: string, requestedSeconds?: number, maximum?: string): Promise<void> {
+  async place(
+    destination: string,
+    requestedSeconds?: number,
+    maximum?: string,
+    currency = this.options.currency,
+  ): Promise<void> {
     if (this.disposed) {
       return;
     }
@@ -208,9 +214,10 @@ export class BrowserCallSession {
     }
     const reusePending =
       this.pending?.destination === destination &&
+      this.pending.currency === currency &&
       this.pending.requestedSeconds === requestedSeconds;
     this.pending = {
-      destination, requestedSeconds, maximum,
+      destination, requestedSeconds, maximum, currency,
       idempotencyKey: reusePending
         ? this.pending!.idempotencyKey
         : newIdempotencyKey(),
@@ -233,7 +240,8 @@ export class BrowserCallSession {
       return;
     }
     if (!this.pending) return;
-    await this.place(this.pending.destination, this.pending.requestedSeconds, this.pending.maximum);
+    const { destination, requestedSeconds, maximum, currency } = this.pending;
+    await this.place(destination, requestedSeconds, maximum, currency);
   }
 
   async hangup(reason = "stopped"): Promise<void> {
@@ -333,7 +341,7 @@ export class BrowserCallSession {
       endReason: null,
       charge: null,
       destinationE164: pending.destination,
-      currency: this.options.currency,
+      currency: pending.currency,
     });
 
     const permission = await this.options.requestMicrophone();
@@ -366,7 +374,7 @@ export class BrowserCallSession {
         requestedSeconds: pending.requestedSeconds,
         destination: pending.destination,
         idempotencyKey: pending.idempotencyKey,
-        currency: this.options.currency,
+        currency: pending.currency,
         deviceId: this.options.deviceId,
         accessToken: this.options.accessToken,
       });
@@ -401,7 +409,7 @@ export class BrowserCallSession {
       // A different ceiling needs a fresh preview and user action.
       if (
         attempt.destination_e164 !== pending.destination ||
-        attempt.currency !== this.options.currency ||
+        attempt.currency !== pending.currency ||
         (pending.requestedSeconds !== undefined && attempt.max_seconds !== pending.requestedSeconds) ||
         (pending.maximum !== undefined && decimalKey(attempt.max_charge_amount) !== decimalKey(pending.maximum))
       ) {
@@ -586,9 +594,10 @@ export class BrowserCallSession {
       this.update({ phase: "ended", endReason: event.reason, attemptId: null });
       return;
     }
-    if (this.state.destinationE164) {
+    if (this.state.destinationE164 && this.state.currency) {
       this.pending = {
         destination: this.state.destinationE164,
+        currency: this.state.currency,
         requestedSeconds: this.state.maxSeconds ?? undefined,
         maximum: this.state.maxChargeAmount ?? undefined,
         idempotencyKey: newIdempotencyKey(),
