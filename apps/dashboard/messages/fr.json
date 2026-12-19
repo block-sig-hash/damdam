@@ -517,6 +517,10 @@
       "signOut": "Se déconnecter"
     },
     "personal": {
+      "loading": "Vérification du solde…",
+      "unavailable": "Solde indisponible",
+      "refresh": "Actualiser le solde",
+      "topUps": "Les recharges sont indisponibles pendant la phase pilote.",
       "testAudio": "Tester le haut-parleur et le micro",
       "heading": "Solde personnel",
       "body": "Vous seul voyez ces appels. Leur coût est déduit de votre solde DamDam."

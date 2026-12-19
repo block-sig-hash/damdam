@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from typing import Annotated, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlmodel import Session, col, select
 
 from app.auth.dependencies import get_current_user
@@ -38,11 +38,13 @@ from app.calling.schemas import (
     ClientSessionRequest,
     ClientSessionResponse,
     EligibilityResponse,
+    PersonalBalanceResponse,
     StartResponse,
     StopRequest,
 )
 from app.calling.service import CallAuthorizationService
 from app.calling.sessions import ClientSessionService
+from app.money import CurrencyError, currency_exponent, format_money
 
 router = APIRouter(tags=["calling"])
 webhook_router = APIRouter(tags=["calling"])
@@ -315,24 +317,43 @@ def get_call(
 @router.get("/calls", response_model=AttemptListResponse)
 def list_calls(
     request: Request,
+    response: Response,
     user: Annotated[User, Depends(get_current_user)],
     organization_id: Annotated[UUID | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    balance_currency: Annotated[str | None, Query(pattern="^[A-Z]{3}$")] = None,
 ) -> AttemptListResponse:
     """This caller's calls in one scope.
 
     Personal and work histories are separate queries, not one query with a
     label. The payer differs and so does who may read them, and a combined list
     would put a member's personal calls in front of whoever can see the
-    organization's.
+    organization's. Optional balance_currency includes available personal
+    service credit for that currency on personal history only.
     """
+    response.headers["Cache-Control"] = "private, no-store"
+    if balance_currency is not None:
+        if organization_id is not None:
+            raise HTTPException(422, "personal_balance_only")
+        try:
+            currency_exponent(balance_currency)
+        except CurrencyError as exc:
+            raise HTTPException(422, "unsupported_currency") from exc
     service = _authorization(request)
     with request.app.state.session_factory() as session:
         attempts = service.history(
             session, user, organization_id=organization_id, limit=limit
         )
         charges = _charges_for(session, attempts)
+        balance = None
+        if balance_currency is not None:
+            amount = service.personal_available(session, user, balance_currency)
+            balance = PersonalBalanceResponse(
+                currency=balance_currency,
+                available_amount=format_money(amount, balance_currency),
+            )
         return AttemptListResponse(
+            personal_balance=balance,
             attempts=[
                 _attempt_response(attempt, charges.get(attempt.id))
                 for attempt in attempts

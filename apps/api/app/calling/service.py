@@ -609,6 +609,21 @@ class CallAuthorizationService:
     def get(self, session: Session, user: User, attempt_id: UUID) -> CallAttempt:
         return self._owned(session, user, attempt_id)
 
+    def personal_available(
+        self, session: Session, user: User, currency: str
+    ) -> Decimal:
+        """Read the caller's spendable credit without opening a ledger account."""
+        account = session.exec(
+            select(LedgerAccount).where(
+                LedgerAccount.owner_kind == OwnerKind.USER,
+                LedgerAccount.owner_user_id == user.id,
+                col(LedgerAccount.owner_organization_id).is_(None),
+                LedgerAccount.kind == AccountKind.SERVICE_CREDIT,
+                LedgerAccount.currency == currency,
+            )
+        ).first()
+        return self.ledger.available(session, account) if account else Decimal(0)
+
     def history(
         self,
         session: Session,

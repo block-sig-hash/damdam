@@ -32,13 +32,15 @@ from app.ledger.models import (
     JournalLine,
     LedgerAccount,
     OwnerKind,
+    Reservation,
 )
-from app.ledger.service import LedgerService, Posting
+from app.ledger.service import LedgerError, LedgerService, Posting
 from app.money import round_money
 from app.payments.contract import (
     AttemptStatus,
     ExcessPayment,
     PaymentAttempt,
+    PaymentIntent,
 )
 from app.refunds.models import (
     BankFundingStatus,
@@ -247,9 +249,34 @@ class RefundService:
             requested_at=self.clock(),
             created_at=self.clock(),
         )
+        credit = self._credit_account(session, locked_attempt)
+        if credit is not None:
+            # Keep this amount unspendable through an unknown processor outcome.
+            try:
+                self.ledger.reserve(
+                    session, credit, requested, f"credit-refund:{refund.id}"
+                )
+            except LedgerError as exc:
+                raise RefundError(exc.code) from exc
         session.add(refund)
         session.flush()
         return refund
+
+    def _credit_account(
+        self, session: Session, attempt: PaymentAttempt
+    ) -> LedgerAccount | None:
+        intent = session.get(PaymentIntent, attempt.intent_id)
+        if intent is None:
+            raise RefundError("intent_not_found")
+        if intent.calling_credit_user_id is None:
+            return None
+        return self.ledger.account(
+            session,
+            attempt.currency,
+            AccountKind.SERVICE_CREDIT,
+            OwnerKind.USER,
+            owner_user_id=intent.calling_credit_user_id,
+        )
 
     def record_refund_outcome(
         self,
@@ -265,7 +292,7 @@ class RefundService:
         current = self._lock_refund(session, refund.id)
         # Refund status changes alter headroom, so they serialize with new
         # refund requests on the same captured attempt.
-        self._lock_attempt(session, current.payment_attempt_id)
+        attempt = self._lock_attempt(session, current.payment_attempt_id)
         now = self.clock()
         processor_reference = (
             outcome.processor_reference.strip()
@@ -280,7 +307,21 @@ class RefundService:
             if not outcome.succeeded:
                 return current
             raise RefundError("refund_already_resolved")
+        credit = self._credit_account(session, attempt)
+        hold = None
+        if credit is not None:
+            hold = session.exec(
+                select(Reservation).where(
+                    Reservation.business_event_id == f"credit-refund:{current.id}",
+                    Reservation.account_id == credit.id,
+                    Reservation.amount == current.amount,
+                )
+            ).one_or_none()
+            if hold is None:
+                raise RefundError("credit_refund_hold_missing")
         if not outcome.succeeded:
+            if hold is not None:
+                self.ledger.release(session, hold)
             current.status = RefundStatus.FAILED
             session.add(current)
             self._resolve_exception(
@@ -302,21 +343,33 @@ class RefundService:
         clearing = self.ledger.account(
             session, current.currency, AccountKind.SETTLEMENT_CLEARING
         )
-        revenue = self.ledger.account(session, current.currency, AccountKind.REVENUE)
-        # A new, opposite entry -- never an edit. Chunk 10's trigger refuses an
-        # edit anyway; this is the shape that makes the history readable.
-        self.ledger.post(
-            session,
-            f"{current.business_event_id}:posted",
-            [
-                Posting(revenue, Direction.DEBIT, current.amount),
-                Posting(clearing, Direction.CREDIT, current.amount),
-            ],
-            occurred_at=now,
-            reference=(
-                f"refund {current.id} against attempt {current.payment_attempt_id}"
-            ),
-        )
+        if hold is not None:
+            self.ledger.settle(
+                session,
+                hold,
+                current.amount,
+                f"{current.business_event_id}:posted",
+                clearing,
+                occurred_at=now,
+            )
+        else:
+            revenue = self.ledger.account(
+                session, current.currency, AccountKind.REVENUE
+            )
+            # A new, opposite entry -- never an edit. Chunk 10's trigger refuses an
+            # edit anyway; this is the shape that makes the history readable.
+            self.ledger.post(
+                session,
+                f"{current.business_event_id}:posted",
+                [
+                    Posting(revenue, Direction.DEBIT, current.amount),
+                    Posting(clearing, Direction.CREDIT, current.amount),
+                ],
+                occurred_at=now,
+                reference=(
+                    f"refund {current.id} against attempt {current.payment_attempt_id}"
+                ),
+            )
         self._resolve_exception(
             session,
             ExceptionKind.REFUND_UNKNOWN,
@@ -843,6 +896,31 @@ class RefundService:
         capture_events = [f"payment:{attempt.id}:captured" for attempt in attempts]
         refund_events = [f"{refund.business_event_id}:posted" for refund in refunds]
         dispute_events = [f"dispute:{dispute.id}:lost" for dispute in disputes]
+        # A prepaid capture increases a customer liability. Only ordinary plan
+        # sales hit revenue here. Check each credit event against its own payer.
+        attempt_ids = {a.id for a in attempts} | {r.payment_attempt_id for r in refunds}
+        owners = dict(
+            session.exec(
+                select(PaymentAttempt.id, PaymentIntent.calling_credit_user_id)
+                .join(PaymentIntent, col(PaymentIntent.id) == PaymentAttempt.intent_id)
+                .where(
+                    col(PaymentAttempt.id).in_(attempt_ids),
+                    col(PaymentIntent.calling_credit_user_id).is_not(None),
+                )
+            ).all()
+        )
+        credit_captures = {
+            f"payment:{a.id}:captured": (owners[a.id], a.amount)
+            for a in attempts
+            if a.id in owners
+        }
+        credit_refunds = {
+            f"{r.business_event_id}:posted": (owners[r.payment_attempt_id], r.amount)
+            for r in refunds
+            if r.payment_attempt_id in owners
+        }
+        credit_in = sum((v[1] for v in credit_captures.values()), Decimal(0))
+        credit_out = sum((v[1] for v in credit_refunds.values()), Decimal(0))
         ledger_captured = self._ledger_total(
             session,
             capture_events,
@@ -903,9 +981,17 @@ class RefundService:
             "refund_difference": report.refund_amount - refunded,
             "dispute_difference": report.dispute_amount - disputed,
             "ledger_capture_difference": ledger_captured - captured,
-            "ledger_capture_revenue_difference": ledger_capture_revenue - captured,
+            "ledger_capture_revenue_difference": ledger_capture_revenue
+            - (captured - credit_in),
+            "credit_captures_match": self._credits_match(
+                session, credit_captures, report.charge_currency, Direction.CREDIT
+            ),
+            "credit_refunds_match": self._credits_match(
+                session, credit_refunds, report.charge_currency, Direction.DEBIT
+            ),
             "ledger_refund_difference": ledger_refunded - refunded,
-            "ledger_refund_revenue_difference": ledger_refund_revenue - refunded,
+            "ledger_refund_revenue_difference": ledger_refund_revenue
+            - (refunded - credit_out),
             "ledger_dispute_difference": ledger_disputed - disputed,
             "ledger_dispute_adjustment_difference": (
                 ledger_dispute_adjustment - disputed
@@ -917,6 +1003,8 @@ class RefundService:
             result["gross_difference"] == 0
             and result["refund_difference"] == 0
             and result["dispute_difference"] == 0
+            and result["credit_captures_match"] is True
+            and result["credit_refunds_match"] is True
             and result["ledger_capture_difference"] == 0
             and result["ledger_capture_revenue_difference"] == 0
             and result["ledger_refund_difference"] == 0
@@ -949,6 +1037,37 @@ class RefundService:
                 f"net={result['net_difference']}",
             )
         return result
+
+    @staticmethod
+    def _credits_match(
+        session: Session,
+        expected: dict[str, tuple[UUID | None, Decimal]],
+        currency: str,
+        direction: Direction,
+    ) -> bool:
+        if not expected:
+            return True
+        rows = session.exec(
+            select(
+                JournalEntry.business_event_id,
+                LedgerAccount.owner_user_id,
+                col(JournalLine.amount),
+            )
+            .select_from(JournalLine)
+            .join(JournalEntry, col(JournalEntry.id) == JournalLine.entry_id)
+            .join(LedgerAccount, col(LedgerAccount.id) == JournalLine.account_id)
+            .where(
+                col(JournalEntry.business_event_id).in_(expected.keys()),
+                LedgerAccount.currency == currency,
+                LedgerAccount.kind == AccountKind.SERVICE_CREDIT,
+                LedgerAccount.owner_kind == OwnerKind.USER,
+                JournalLine.direction == direction,
+            )
+        ).all()
+        return (
+            len(rows) == len(expected)
+            and {event: (owner, amount) for event, owner, amount in rows} == expected
+        )
 
     @staticmethod
     def _ledger_total(

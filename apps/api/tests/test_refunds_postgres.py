@@ -607,7 +607,7 @@ class TestBankFunding:
                 JournalEntry.business_event_id == f"bank:{receipt.id}:funding"
             )
         ).one()
-        assert entry.occurred_at.replace(tzinfo=timezone.utc) == value_date
+        assert entry.occurred_at.astimezone(timezone.utc) == value_date
 
     def test_an_unmatched_line_goes_to_the_exception_queue_uncredited(
         self, session, service, ledger

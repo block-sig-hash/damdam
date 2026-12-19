@@ -38,10 +38,10 @@ from sqlmodel import Session, col, select
 
 from app.auth.models import utc_now
 from app.catalog.quotes import Quote, QuoteStatus
-from app.ledger.models import AccountKind, Direction
+from app.ledger.models import AccountKind, Direction, OwnerKind
 from app.ledger.service import LedgerService, Posting
 from app.money import round_money
-from app.orders.models import Order, PaymentState
+from app.orders.models import Order, OrderItem, PaymentState, ProvisioningState
 from app.payments.contract import (
     AttemptStatus,
     ExcessPayment,
@@ -201,6 +201,8 @@ class PaymentRouter:
         merchant: MerchantAccount,
         amount: Decimal,
         quote_id: UUID | None = None,
+        *,
+        calling_credit_user_id: UUID | None = None,
     ) -> PaymentIntent:
         current_order = session.exec(
             select(Order)
@@ -217,6 +219,7 @@ class PaymentRouter:
             if (
                 existing.merchant_account_id != merchant.id
                 or existing.quote_id != quote_id
+                or existing.calling_credit_user_id != calling_credit_user_id
                 or existing.amount != round_money(amount, current_order.currency)
             ):
                 raise PaymentRoutingError("idempotency_conflict")
@@ -240,7 +243,12 @@ class PaymentRouter:
             ):
                 raise PaymentRoutingError("quote_mismatch")
 
+        if calling_credit_user_id is not None and (
+            quote_id is None or calling_credit_user_id != current_order.payer_user_id
+        ):
+            raise PaymentRoutingError("credit_payer_mismatch")
         intent = PaymentIntent(
+            calling_credit_user_id=calling_credit_user_id,
             order_id=current_order.id,
             quote_id=quote_id,
             seller_legal_entity_id=current_order.seller_legal_entity_id,
@@ -405,6 +413,30 @@ class PaymentRouter:
         ):
             mismatches.append("merchant account does not match the intent")
 
+        order = session.get(Order, intent.order_id)
+        credit_item = None
+        if intent.calling_credit_user_id is not None:
+            credit_item = session.exec(
+                select(OrderItem)
+                .where(OrderItem.order_id == intent.order_id)
+                .with_for_update()
+            ).one_or_none()
+            if (
+                order is None
+                or order.payer_user_id != intent.calling_credit_user_id
+                or order.currency != intent.currency
+                or order.total_amount != intent.amount
+                or attempt.amount != intent.amount
+                or charge.amount != intent.amount
+                or not merchant.approval_reference
+                or charge.merchant_reference != merchant.approval_reference
+                or credit_item is None
+                or credit_item.recipient_user_id != intent.calling_credit_user_id
+                or credit_item.unit_currency != intent.currency
+                or credit_item.unit_amount != intent.amount
+            ):
+                mismatches.append("personal credit purchase mismatch")
+
         if mismatches:
             # Do not fulfil, do not discard. Somebody paid something; what it
             # was needs a human.
@@ -450,19 +482,31 @@ class PaymentRouter:
         clearing = self.ledger.account(
             session, attempt.currency, AccountKind.SETTLEMENT_CLEARING
         )
-        revenue = self.ledger.account(session, attempt.currency, AccountKind.REVENUE)
+        if credit_item is not None:
+            destination = self.ledger.account(
+                session,
+                attempt.currency,
+                AccountKind.SERVICE_CREDIT,
+                OwnerKind.USER,
+                owner_user_id=intent.calling_credit_user_id,
+            )
+            credit_item.provisioning_state = ProvisioningState.PROVISIONED
+            session.add(credit_item)
+        else:
+            destination = self.ledger.account(
+                session, attempt.currency, AccountKind.REVENUE
+            )
         self.ledger.post(
             session,
             f"payment:{attempt.id}:captured",
             [
                 Posting(clearing, Direction.DEBIT, attempt.amount),
-                Posting(revenue, Direction.CREDIT, attempt.amount),
+                Posting(destination, Direction.CREDIT, attempt.amount),
             ],
             occurred_at=now,
             reference=f"capture {charge.processor_reference}",
         )
 
-        order = session.get(Order, intent.order_id)
         if order is not None:
             order.payment_state = PaymentState.PAID
             session.add(order)

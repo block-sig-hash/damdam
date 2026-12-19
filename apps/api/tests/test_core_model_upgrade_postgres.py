@@ -400,7 +400,7 @@ def test_integrated_upgrade_from_populated_legacy_schema_to_head(legacy_url) -> 
         )
     engine.dispose()
 
-    assert revision == "0044_operator_actions"
+    assert revision == "0045_calling_credit"
     assert current_tables == {
         "orders",
         "entitlements",

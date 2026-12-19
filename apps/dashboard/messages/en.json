@@ -517,6 +517,10 @@
       "signOut": "Sign out"
     },
     "personal": {
+      "loading": "Loading balance…",
+      "unavailable": "Balance unavailable",
+      "refresh": "Refresh balance",
+      "topUps": "Top-ups are unavailable during the pilot.",
       "testAudio": "Test your speaker and microphone",
       "heading": "Personal balance",
       "body": "Only you see these calls. Charges come from your DamDam balance."

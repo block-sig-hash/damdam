@@ -184,6 +184,10 @@ class PaymentIntent(SQLModel, table=True):
     __tablename__ = "payment_intents"
     __table_args__ = (
         currency_check("payment_intents"),
+        CheckConstraint(
+            "calling_credit_user_id IS NULL OR quote_id IS NOT NULL",
+            name="ck_intent_credit_requires_quote",
+        ),
         UniqueConstraint("order_id", name="uq_payment_intents_order"),
         UniqueConstraint("id", "currency", name="uq_payment_intents_id_currency"),
         CheckConstraint("amount > 0", name="ck_payment_intents_amount"),
@@ -207,6 +211,11 @@ class PaymentIntent(SQLModel, table=True):
     )
     seller_legal_entity_id: UUID = Field(
         sa_column=Column(ForeignKey("legal_entities.id"), nullable=False)
+    )
+    # Immutable snapshot of an explicitly selected personal top-up. Existing
+    # plan orders keep their revenue treatment even when the catalog changes.
+    calling_credit_user_id: UUID | None = Field(
+        default=None, sa_column=Column(ForeignKey("users.id"), nullable=True)
     )
     #: A plain foreign key. Money settles to the account that took it, so an
     #: intent pointing at an account that does not exist is not a state worth

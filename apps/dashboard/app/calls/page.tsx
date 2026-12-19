@@ -2,7 +2,7 @@
 
 import styles from "./calls.module.css";
 import {PhonePad} from "@/components/PhonePad";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { LocaleSwitcher } from "@/components/LocaleSwitcher";
@@ -94,6 +94,7 @@ export default function CallsPage() {
 
   return session ? (
     <CallingArea
+      key={session.userId}
       session={session}
       onSignOut={() => {
         clearConsumerSession();
@@ -214,6 +215,9 @@ function CallingArea({
   const [eligibility, setEligibility] = useState<EligibilityView | null>(null);
   const [pricing, setPricing] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
+  const [available, setAvailable] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [history, setHistory] = useState<AttemptView[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<CallSnapshot | null>(null);
@@ -259,28 +263,30 @@ function CallingArea({
     };
   }, [deviceId, session.accessToken, session.userId]);
 
-  const loadHistory = useCallback(() => {
-    setHistoryError(null);
-    listCalls(20)
-      .then(setHistory)
-      .catch((caught) => setHistoryError(failureCodeFor(caught)));
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => { loadHistory(); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [loadHistory]);
-
-  useEffect(() => {
-    if (
-      snapshot?.phase === "ended" || snapshot?.phase === "failed"
-    ) {
-      const timer = window.setTimeout(loadHistory, 0);
-      return () => window.clearTimeout(timer);
-    }
-  }, [loadHistory, snapshot?.attemptId, snapshot?.phase]);
-
   const refreshQuote = snapshot?.phase === "ended" || snapshot?.phase === "failed";
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setHistoryError(null);
+      setRefreshing(true);
+      listCalls(20, CURRENCY)
+        .then(({ attempts, personal_balance: balance }) => {
+          if (cancelled) return;
+          setHistory(attempts);
+          setAvailable(balance?.currency === CURRENCY ? balance.available_amount : null);
+        })
+        .catch((caught) => {
+          if (cancelled) return;
+          setAvailable(null);
+          setHistoryError(failureCodeFor(caught));
+        })
+        .finally(() => { if (!cancelled) setRefreshing(false); });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [refreshQuote, refreshKey]);
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -325,11 +331,13 @@ function CallingArea({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [destination, requestedSeconds, refreshQuote]);
+  }, [destination, requestedSeconds, refreshQuote, refreshKey]);
 
   const live =
     snapshot !== null &&
     ["preparing", "connecting", "ringing", "answered"].includes(snapshot.phase);
+  // While a quote is visible, use the funds the server used to price it.
+  const amount = eligibility?.currency === CURRENCY ? eligibility.available_amount : available;
   const callable =
     !live &&
     !pricing &&
@@ -383,8 +391,29 @@ function CallingArea({
 
         {/* Who pays, stated before the call rather than discovered after it. */}
         <section className={styles.personal} data-testid="calls-personal">
-          <h2>{t("personal.heading")}</h2>
-          <p>{t("personal.body")}</p>
+          <div className={styles.actions}>
+            <h2>{t("personal.heading")}</h2>
+            {!live && (
+              <>
+                <span role="status">
+                  {refreshing && !eligibility ? t("personal.loading") : amount != null ? (
+                    <strong className={styles.amount} data-testid="personal-available">
+                      {t("preview.available", {amount, currency: CURRENCY})}
+                    </strong>
+                  ) : t("personal.unavailable")}
+                </span>
+                <button type="button" disabled={refreshing || pricing}
+                  onClick={() => {
+                    setEligibility(null);
+                    setRefreshing(true);
+                    setRefreshKey(key => key + 1);
+                  }}>
+                  {t("personal.refresh")}
+                </button>
+              </>
+            )}
+          </div>
+          <p>{t("personal.body")} {!live && t("personal.topUps")}</p>
           {!live && <a href="/audio-test.html">{t("personal.testAudio")}</a>}
         </section>
 
@@ -428,7 +457,6 @@ function CallingArea({
                 onClick={() => {
                   callRef.current
                     ?.hangup()
-                    .then(loadHistory)
                     .catch(() => undefined);
                 }}
               >
@@ -501,12 +529,6 @@ function CallingArea({
                     </p>
                     <p data-testid="calls-identity">
                       {t("preview.identity", { number: eligibility.identity_e164 })}
-                    </p>
-                    <p>
-                      {t("preview.available", {
-                        amount: eligibility.available_amount,
-                        currency: eligibility.currency,
-                      })}
                     </p>
                     {!eligibility.route_enabled ? (
                       <p data-testid="calls-route-disabled">{t("preview.routeDisabled")}</p>

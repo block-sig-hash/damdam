@@ -3,6 +3,7 @@ from base64 import b64decode
 from binascii import Error as BinasciiError
 from functools import lru_cache
 from typing import Literal
+from uuid import UUID
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -98,6 +99,8 @@ class Settings(BaseSettings):
     payment_processor_primary: Literal["paystack", "flutterwave"] = "paystack"
     payment_processor_secondary: Literal["paystack", "flutterwave"] = "flutterwave"
     payment_request_timeout_seconds: int = 15
+    # Dedicated catalog products only. Configuring products cannot enable a merchant.
+    calling_credit_product_ids: frozenset[UUID] = frozenset()
     payment_callback_url: str = "https://damdam.app/payment/callback"
     paystack_base_url: str = "https://api.paystack.co"
     paystack_secret_key: str = ""

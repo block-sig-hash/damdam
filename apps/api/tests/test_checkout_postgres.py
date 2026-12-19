@@ -198,6 +198,8 @@ def _sellable(
     requires_esim: bool = True,
     amount: str = "10000.00",
     live_enabled: bool = True,
+    credit_only: bool = False,
+    internet_rate: bool = True,
 ) -> tuple[LegalEntity, Product, SalesMarket, MerchantAccount]:
     """Everything D2/D3/D4 would have to be resolved for, as a fixture.
 
@@ -215,14 +217,15 @@ def _sellable(
     session.add(product)
     session.flush()
 
-    session.add(
-        ProductAllowance(
-            product_id=product.id,
-            data_bytes=5_368_709_120,
-            voice_seconds=3_600,
-            validity_days=30,
+    if not credit_only:
+        session.add(
+            ProductAllowance(
+                product_id=product.id,
+                data_bytes=5_368_709_120,
+                voice_seconds=3_600,
+                validity_days=30,
+            )
         )
-    )
     session.add(
         ProductPrice(
             product_id=product.id,
@@ -240,7 +243,8 @@ def _sellable(
             provider_sku="sku-1",
             status=PublicationStatus.PUBLISHED,
             supports_data=True,
-            supports_native_voice=True,
+            supports_native_voice=not credit_only,
+            supports_internet_voice=credit_only,
             evidence_reference="docs/implementation/handoffs/15.md",
             verified_at=NOW - timedelta(days=1),
         )
@@ -280,7 +284,9 @@ def _sellable(
     session.add(
         TariffRate(
             tariff_id=tariff.id,
-            origin_kind=OriginKind.CARRIER_VISITED_NETWORK,
+            origin_kind=OriginKind.INTERNET
+            if credit_only and internet_rate
+            else OriginKind.CARRIER_VISITED_NETWORK,
             origin_country=None,
             destination_country="NG",
             destination_kind=DestinationKind.MOBILE,
@@ -959,3 +965,203 @@ def test_an_adapter_cannot_collect_for_a_different_processor(
 
     assert raised.value.code == "wrong_processor"
     assert processor.checkouts == []
+
+
+def _calling_credit_checkout(session, catalog, clock, processor, quantity=1):
+    _, product, _, merchant = _sellable(
+        session,
+        clock,
+        kind=ProductKind.VOICE,
+        requires_esim=False,
+        amount="100.00",
+        credit_only=True,
+    )
+    payer = _user(session)
+    quote_id = _quote(session, catalog, product, quantity=quantity, recipient=payer)
+    checkout = CheckoutService(
+        catalog,
+        PaymentRouter(clock=clock),
+        clock=clock,
+        calling_credit_product_ids=frozenset({product.id}),
+    )
+    result = checkout.place(
+        session,
+        quote_id=quote_id,
+        payer=payer,
+        method=PaymentMethodKind.CARD,
+        adapter=processor,
+    )
+    assert result.attempt is not None
+    charge = ProcessorCharge(
+        processor_reference=result.attempt.idempotency_key,
+        status="success",
+        amount=result.intent.amount,
+        currency="NGN",
+        merchant_reference=merchant.approval_reference,
+        succeeded=True,
+    )
+    return payer, result, charge
+
+
+def test_verified_calling_credit_reaches_dialer_once(
+    session, engine, catalog, clock, processor
+):
+    from dataclasses import replace
+
+    from app.calling.service import CallAuthorizationService
+    from app.fulfilment.service import FulfilmentError, FulfilmentService
+    from app.orders.models import ProvisioningState
+    from app.payments.contract import ExcessPayment
+
+    payer, result, charge = _calling_credit_checkout(session, catalog, clock, processor)
+    other = _user(session, "+2348010000002")
+    calls = CallAuthorizationService(LedgerService(clock=clock), clock=clock)
+    assert calls.personal_available(session, payer, "NGN") == 0
+    item = session.exec(select(OrderItem)).one()
+    with pytest.raises(FulfilmentError):
+        FulfilmentService().begin_attempt(session, item, "test")
+    session.commit()
+
+    for wrong in (
+        replace(charge, currency="USD"),
+        replace(charge, amount=Decimal("99.99")),
+        replace(charge, merchant_reference="wrong"),
+        replace(charge, merchant_reference=None),
+        replace(charge, amount=Decimal("99.999")),
+    ):
+        rejected = PaymentRouter(clock=clock).capture(session, wrong, processor.name)
+        assert isinstance(rejected, ExcessPayment)
+        assert calls.personal_available(session, payer, "NGN") == 0
+        session.rollback()
+
+    gate = Barrier(2)
+
+    def capture():
+        with Session(engine) as worker:
+            gate.wait(timeout=10)
+            captured = PaymentRouter(clock=clock).capture(
+                worker, charge, processor.name
+            )
+            assert isinstance(captured, PaymentAttempt)
+            key = captured.id
+            worker.commit()
+            return key
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(capture) for _ in range(2)]
+        assert [job.result(timeout=20) for job in jobs] == [result.attempt.id] * 2
+    session.expire_all()
+    assert result.order.payment_state is PaymentState.PAID
+    assert item.provisioning_state is ProvisioningState.PROVISIONED
+    assert calls.personal_available(session, payer, "NGN") == Decimal("100.00")
+    preview = calls.preview(
+        session, payer, "+2348031234567", currency="NGN", requested_seconds=60
+    )
+    assert preview.fundable
+    assert preview.available_amount == Decimal("100.00")
+    assert calls.personal_available(session, other, "NGN") == 0
+    assert calls.personal_available(session, payer, "USD") == 0
+    revenue = calls.ledger.account(session, "NGN", AccountKind.REVENUE)
+    assert calls.ledger.balance(session, revenue) == 0
+    assert len(session.exec(select(JournalEntry)).all()) == 1
+
+
+def test_credit_refund_holds_only_available_funds_and_reconciles(
+    session, catalog, clock, processor
+):
+    from app.calling.service import CallAuthorizationService
+    from app.ledger.models import OwnerKind
+
+    payer, _, charge = _calling_credit_checkout(session, catalog, clock, processor)
+    router = PaymentRouter(clock=clock)
+    attempt = router.capture(session, charge, processor.name)
+    session.commit()
+    ledger = router.ledger
+    calls = CallAuthorizationService(ledger, clock=clock)
+    refunds = RefundService(ledger, clock=clock)
+    account = ledger.account(
+        session,
+        "NGN",
+        AccountKind.SERVICE_CREDIT,
+        OwnerKind.USER,
+        owner_user_id=payer.id,
+    )
+    call_hold = ledger.reserve(session, account, Decimal("60"), "existing-call")
+    with pytest.raises(RefundError, match="insufficient_available_balance"):
+        refunds.request_refund(session, attempt, Decimal("50"), "test", "too-high")
+    refund = refunds.request_refund(session, attempt, Decimal("40"), "test", "ref-a")
+    session.commit()
+    assert calls.personal_available(session, payer, "NGN") == 0
+    refunds.record_refund_unknown(session, refund, "timeout")
+    session.commit()
+    assert calls.personal_available(session, payer, "NGN") == 0
+    refunds.record_refund_outcome(session, refund, RefundOutcome(succeeded=False))
+    assert calls.personal_available(session, payer, "NGN") == Decimal("40")
+    ledger.release(session, call_hold)
+    refund = refunds.request_refund(session, attempt, Decimal("35"), "test", "ref-b")
+    session.commit()
+    for _ in range(2):
+        refunds.record_refund_outcome(
+            session,
+            refund,
+            RefundOutcome(succeeded=True, processor_reference="confirmed"),
+        )
+        session.commit()
+    assert ledger.balance(session, account) == Decimal("65")
+    assert ledger.available(session, account) == Decimal("65")
+    assert (
+        ledger.balance(session, ledger.account(session, "NGN", AccountKind.REVENUE))
+        == 0
+    )
+    report = refunds.import_settlement_report(
+        session,
+        processor=processor.name,
+        report_reference="test-credit",
+        period_start=NOW - timedelta(days=1),
+        period_end=NOW + timedelta(days=1),
+        charge_currency="NGN",
+        settlement_currency="NGN",
+        gross_amount=Decimal("100"),
+        refund_amount=Decimal("35"),
+        dispute_amount=Decimal("0"),
+        fee_amount=Decimal("0"),
+        tax_amount=Decimal("0"),
+        fx_rate=Decimal("1"),
+        net_amount=Decimal("65"),
+    )
+    assert refunds.reconcile_settlement_report(session, report)["matches"] is True
+
+
+def test_credit_rejects_multi_unit_before_processor(session, catalog, clock, processor):
+    with pytest.raises(CheckoutError, match="invalid_calling_credit"):
+        _calling_credit_checkout(session, catalog, clock, processor, quantity=2)
+    assert not processor.checkouts
+    assert not session.exec(select(Order)).all()
+
+
+def test_native_only_tariff_cannot_fund_credit(session, catalog, clock, processor):
+    _, product, _, _ = _sellable(
+        session,
+        clock,
+        kind=ProductKind.VOICE,
+        requires_esim=False,
+        credit_only=True,
+        internet_rate=False,
+    )
+    payer = _user(session)
+    quote_id = _quote(session, catalog, product, recipient=payer)
+    checkout = CheckoutService(
+        catalog,
+        PaymentRouter(clock=clock),
+        clock=clock,
+        calling_credit_product_ids=frozenset({product.id}),
+    )
+    with pytest.raises(CheckoutError, match="invalid_calling_credit"):
+        checkout.place(
+            session,
+            quote_id=quote_id,
+            payer=payer,
+            method=PaymentMethodKind.CARD,
+            adapter=processor,
+        )
+    assert not processor.checkouts

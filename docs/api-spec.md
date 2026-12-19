@@ -1630,6 +1630,22 @@ a caller cannot bypass the browse result.
 
 ### The quote is the idempotency key
 
+**Personal calling credit (server integration, disabled by default).** A
+server-configured `CALLING_CREDIT_PRODUCT_IDS` list can designate a dedicated
+internet voice product for a personal credit purchase. No request flag, price
+or wallet identifier selects the beneficiary. An eligible quote contains
+exactly one unit for its payer, a published internet voice offering, an
+internet rate, no eSIM requirement or line allowance, and a face value equal
+to the full charge with no separate fees or taxes. Invalid combinations
+fail before processor dispatch. This subset establishes no tax policy.
+The recipient is fixed at checkout and available funds change only on a
+verified, matching server-side capture. A browser redirect cannot add credit.
+
+The list is empty by default. Public plan discovery still requires a line
+allowance and does not advertise these credit products. This change adds no
+purchase UI or live payment adapter. D3–D5, approved products and provider
+confirmation handling remain prerequisites for paid customer use.
+
 `POST /v1/checkout` takes a `quote_id` and no `Idempotency-Key` header. A quote
 is issued once, server-priced, expiring, and redeemable exactly once by a
 conditional `UPDATE`, so "has this basket already been bought" is a question the
@@ -1924,7 +1940,7 @@ destination country fails at startup.
 | `POST /v1/calls/{attempt_id}/start` | member session | The dial instruction for one attempt |
 | `POST /v1/calls/{attempt_id}/stop` | member session | End a call. Works with calling disabled |
 | `GET /v1/calls/{attempt_id}` | member session | One attempt's current state |
-| `GET /v1/calls` | member session | This caller's calls, in one scope |
+| `GET /v1/calls` | member session | This caller's calls in one scope. Optional `balance_currency=NGN` includes personal credit |
 | `POST /v1/webhooks/calling/events` | provider signature | Signed provider events, applied at most once |
 
 ### Authorization and dialling are two steps, deliberately
@@ -1933,6 +1949,14 @@ A client that holds a grant does not thereby hold the means to place a call, and
 a client that holds a provider token cannot choose what to spend it on. Splitting
 them is the whole point: V01 found no per-destination scope inside a provider
 token, so the destination has to be bound somewhere the token cannot reach.
+
+Personal history accepts an optional uppercase `balance_currency` supported by
+the ledger. The response then includes `personal_balance` with `currency` and
+`available_amount` (a decimal string after holds). A missing account has zero
+available credit. This read creates no account or reservation and needs no
+destination. Omitting the query omits the field. Combining it with
+`organization_id` or requesting an unsupported currency returns 422.
+A balance alone never authorizes a call.
 
 `POST /calls/authorize` returns an attempt and **no provider material**. `POST
 /calls/{id}/start` returns the destination and a correlation string and **no

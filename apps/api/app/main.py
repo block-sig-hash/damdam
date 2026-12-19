@@ -294,7 +294,8 @@ def create_app(
         api.state.catalog_service, clock=clock
     )
     api.state.checkout_service = CheckoutService(
-        api.state.catalog_service, PaymentRouter(clock=clock), clock=clock
+        api.state.catalog_service, PaymentRouter(clock=clock), clock=clock,
+        calling_credit_product_ids=resolved_settings.calling_credit_product_ids,
     )
     # D4 is open, so no processor adapter is registered. `None` is the
     # current state of the decision, not a missing wire-up: naming a

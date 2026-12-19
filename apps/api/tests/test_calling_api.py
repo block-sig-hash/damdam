@@ -613,6 +613,40 @@ class TestBrowserWalletJourney:
                 conn.execute(DropSchema(schema, cascade=True))
             engine.dispose()
 
+    def test_personal_balance_before_dialing(self, calling_api, session_factory):
+        from sqlmodel import select
+
+        from app.ledger.models import LedgerAccount
+
+        owner, user_id = _authenticated(calling_api, "08011111111")
+        other, other_id = _authenticated(calling_api, "08022222222")
+        _fund(session_factory, user_id, amount="93.12")
+        path = "/v1/calls?balance_currency=NGN"
+        assert TestClient(calling_api).get(path).status_code == 401
+        assert owner.get("/v1/calls").json() == {"attempts": []}
+        response = owner.get(path)
+        assert "no-store" in response.headers["cache-control"]
+        assert response.json() == {
+            "attempts": [],
+            "personal_balance": {"currency": "NGN", "available_amount": "93.12"},
+        }
+        assert other.get(path).json()["personal_balance"]["available_amount"] == "0.00"
+        assert (
+            owner.get("/v1/calls?balance_currency=USD").json()["personal_balance"][
+                "available_amount"
+            ]
+            == "0.00"
+        )
+        assert owner.get("/v1/calls?balance_currency=ZZZ").status_code == 422
+        assert owner.get(f"{path}&organization_id={uuid4()}").status_code == 422
+        with session_factory() as session:
+            assert (
+                session.exec(
+                    select(LedgerAccount).where(LedgerAccount.owner_user_id == other_id)
+                ).first()
+                is None
+            )
+
     def test_pilot_limit_caps_quote_grant_and_start(
         self, calling_api, session_factory, clock, monkeypatch
     ):
@@ -682,6 +716,11 @@ class TestBrowserWalletJourney:
         retry = client.post("/v1/calls/authorize", json=payload)
         assert retry.json()["attempt_id"] == key
         assert Decimal(quote(60)["available_amount"]) == 0
+        balance_path = "/v1/calls?balance_currency=NGN"
+        assert (
+            client.get(balance_path).json()["personal_balance"]["available_amount"]
+            == "0.00"
+        )
         path = f"/v1/calls/{key}"
         start = client.post(f"{path}/start", params=device)
         assert start.status_code == 200, start.text
@@ -743,3 +782,7 @@ class TestBrowserWalletJourney:
         assert history[0]["charge"]["is_final"] is True
         assert Decimal(history[0]["charge"]["amount"]) == Decimal("60.00")
         assert Decimal(quote(60)["available_amount"]) == Decimal("30.00")
+        assert (
+            client.get(balance_path).json()["personal_balance"]["available_amount"]
+            == "30.00"
+        )
