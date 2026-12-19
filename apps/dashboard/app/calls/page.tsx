@@ -53,8 +53,40 @@ import {
  */
 
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
-const CURRENCY = "NGN";
+const CURRENCIES = ["USD", "NGN"] as const;
+type WalletCurrency = (typeof CURRENCIES)[number];
+const DEFAULT_CURRENCY = CURRENCIES[0];
 const MIN_CALL_SECONDS = 30;
+
+// A local preview only. There is no checkout endpoint or balance mutation here.
+function TopUpPreview() {
+  const t = useTranslations("calling.personal");
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState(10);
+  return (
+    <div>
+      <button type="button" className={styles.topUpToggle} aria-expanded={open}
+        aria-controls="usd-top-up" onClick={() => setOpen(value => !value)}>
+        {open ? t("closePreview") : t("previewTopUp")}
+      </button>
+      <div id="usd-top-up" hidden={!open} className={styles.topUp}>
+        <fieldset>
+          <legend>{t("topUpAmount")}</legend>
+          <div className={styles.amounts}>
+            {[10, 20, 50, 100].map(value => (
+              <label key={value}>
+                <input type="radio" name="credit-usd" checked={amount === value}
+                  value={value} onChange={() => setAmount(value)} />
+                <span>${value}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <p role="status" data-testid="top-up-summary">{t("summary", {amount})}</p>
+      </div>
+    </div>
+  );
+}
 
 function TalkTimer({ answeredAt }: { answeredAt: number }) {
   const t = useTranslations("calling.elapsed");
@@ -205,6 +237,7 @@ function CallingArea({
   onSignOut: () => void;
 }) {
   const t = useTranslations("calling");
+  const [currency, setCurrency] = useState<WalletCurrency>(DEFAULT_CURRENCY);
   const [destination, setDestination] = useState("");
   const confirmation = useRef<HTMLDialogElement>(null);
   const [requestedSeconds, setRequestedSeconds] = useState(MIN_CALL_SECONDS);
@@ -233,7 +266,7 @@ function CallingArea({
       accessToken: session.accessToken,
       userId: session.userId,
       deviceId,
-      currency: CURRENCY,
+      currency: DEFAULT_CURRENCY,
       adapter: resolveCallAdapter(),
       requestMicrophone,
       onChange: setSnapshot,
@@ -269,11 +302,11 @@ function CallingArea({
     const timer = window.setTimeout(() => {
       setHistoryError(null);
       setRefreshing(true);
-      listCalls(20, CURRENCY)
+      listCalls(20, currency)
         .then(({ attempts, personal_balance: balance }) => {
           if (cancelled) return;
           setHistory(attempts);
-          setAvailable(balance?.currency === CURRENCY ? balance.available_amount : null);
+          setAvailable(balance?.currency === currency ? balance.available_amount : null);
         })
         .catch((caught) => {
           if (cancelled) return;
@@ -286,7 +319,7 @@ function CallingArea({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [refreshQuote, refreshKey]);
+  }, [refreshQuote, refreshKey, currency]);
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -303,9 +336,13 @@ function CallingArea({
     }, 0);
 
     function priceDestination() {
-      getEligibility({ destination, currency: CURRENCY, requestedSeconds })
+      getEligibility({ destination, currency, requestedSeconds })
         .then((view) => {
           if (cancelled) return;
+          if (view.currency !== currency || view.destination_e164 !== destination) {
+            setEligibilityError("quote_changed");
+            return;
+          }
           if (
             !Number.isSafeInteger(view.max_seconds) ||
             view.max_seconds < MIN_CALL_SECONDS ||
@@ -331,13 +368,13 @@ function CallingArea({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [destination, requestedSeconds, refreshQuote, refreshKey]);
+  }, [destination, requestedSeconds, refreshQuote, refreshKey, currency]);
 
   const live =
     snapshot !== null &&
     ["preparing", "connecting", "ringing", "answered"].includes(snapshot.phase);
   // While a quote is visible, use the funds the server used to price it.
-  const amount = eligibility?.currency === CURRENCY ? eligibility.available_amount : available;
+  const amount = eligibility?.currency === currency ? eligibility.available_amount : available;
   const callable =
     !live &&
     !pricing &&
@@ -346,6 +383,7 @@ function CallingArea({
     destination.startsWith("+") &&
     destination.length > 6 &&
     eligibility !== null &&
+    eligibility.currency === currency &&
     eligibility.destination_e164 === destination &&
     snapshot?.attemptId == null &&
     eligibility.route_enabled &&
@@ -395,10 +433,25 @@ function CallingArea({
             <h2>{t("personal.heading")}</h2>
             {!live && (
               <>
+                <div role="group" aria-label={t("personal.currency")} className={styles.currencies}>
+                  {CURRENCIES.map(code => (
+                    <button type="button" key={code} aria-pressed={currency === code}
+                      disabled={snapshot?.attemptId != null}
+                      onClick={() => {
+                        if (code === currency) return;
+                        if (confirmation.current?.open) confirmation.current.close();
+                        setEligibility(null);
+                        setEligibilityError(null);
+                        setAvailable(null);
+                        setRefreshing(true);
+                        setCurrency(code);
+                      }}>{code}</button>
+                  ))}
+                </div>
                 <span role="status">
                   {refreshing && !eligibility ? t("personal.loading") : amount != null ? (
                     <strong className={styles.amount} data-testid="personal-available">
-                      {t("preview.available", {amount, currency: CURRENCY})}
+                      {t("preview.available", {amount, currency})}
                     </strong>
                   ) : t("personal.unavailable")}
                 </span>
@@ -414,6 +467,7 @@ function CallingArea({
             )}
           </div>
           <p>{t("personal.body")} {!live && t("personal.topUps")}</p>
+          {!live && currency === "USD" && <TopUpPreview />}
           {!live && <a href="/audio-test.html">{t("personal.testAudio")}</a>}
         </section>
 
@@ -563,7 +617,7 @@ function CallingArea({
                     if (!eligibility || !callable) return;
                     confirmation.current?.close();
                     callRef.current?.place(
-                      destination, eligibility.max_seconds, eligibility.max_charge_amount,
+                      destination, eligibility.max_seconds, eligibility.max_charge_amount, currency,
                     ).catch(() => undefined);
                   }}>{t("action.call")}</button>
                 </div>

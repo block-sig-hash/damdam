@@ -179,7 +179,9 @@ def _authenticated(api, phone_number: str = "08012345678") -> tuple[TestClient, 
     )
 
 
-def _publish_rate(session_factory, clock) -> None:
+def _publish_rate(
+    session_factory, clock, currency: str = "NGN", minute_rate: str = "30.0000000000"
+) -> None:
     with session_factory() as session:
         product = Product(
             sku=f"voice-{uuid4().hex[:8]}",
@@ -190,7 +192,7 @@ def _publish_rate(session_factory, clock) -> None:
         session.flush()
         tariff = Tariff(
             product_id=product.id,
-            currency="NGN",
+            currency=currency,
             version=1,
             status=PublicationStatus.PUBLISHED,
             effective_from=NOW - timedelta(days=1),
@@ -206,7 +208,7 @@ def _publish_rate(session_factory, clock) -> None:
                 origin_country=None,
                 destination_country="NG",
                 destination_kind=DestinationKind.MOBILE,
-                per_minute_amount=Decimal("30.0000000000"),
+                per_minute_amount=Decimal(minute_rate),
                 setup_amount=Decimal("0.000000"),
                 minimum_seconds=0,
                 increment_seconds=60,
@@ -215,17 +217,19 @@ def _publish_rate(session_factory, clock) -> None:
         session.commit()
 
 
-def _fund(session_factory, user_id: UUID, amount: str = "10000.00") -> None:
+def _fund(
+    session_factory, user_id: UUID, amount: str = "10000.00", currency: str = "NGN"
+) -> None:
     ledger = LedgerService()
     with session_factory() as session:
         credit = ledger.account(
             session,
-            "NGN",
+            currency,
             AccountKind.SERVICE_CREDIT,
             OwnerKind.USER,
             owner_user_id=user_id,
         )
-        clearing = ledger.account(session, "NGN", AccountKind.SETTLEMENT_CLEARING)
+        clearing = ledger.account(session, currency, AccountKind.SETTLEMENT_CLEARING)
         ledger.post(
             session,
             f"funding:{uuid4()}",
@@ -681,16 +685,39 @@ class TestBrowserWalletJourney:
         assert start.status_code == 200, start.text
         assert start.json()["max_seconds"] == 30
 
+    # Synthetic 60-second billing increments. The USD case rings longer
+    # than one increment before pickup, then talks for only 30 seconds.
+    @pytest.mark.parametrize(
+        "currency,price,balance,ringing_seconds,talk_seconds,charge,remaining",
+        [
+            ("NGN", "30.00", "90.00", 6, 61, "60.00", "30.00"),
+            ("USD", "0.30", "0.90", 80, 30, "0.30", "0.60"),
+        ],
+    )
     def test_short_call_and_replayed_hangup(
-        self, calling_api, session_factory, adapter, clock, monkeypatch
+        self,
+        calling_api,
+        session_factory,
+        adapter,
+        clock,
+        monkeypatch,
+        currency,
+        price,
+        balance,
+        ringing_seconds,
+        talk_seconds,
+        charge,
+        remaining,
     ):
         from app.calling.contract import ProviderEvent
         from app.worker import _resolve_deadline
 
         client, user_id = _authenticated(calling_api)
-        _publish_rate(session_factory, clock)
-        _fund(session_factory, user_id, amount="90.00")
-        facts = {"destination": "+2348031234567", "currency": "NGN"}
+        _publish_rate(session_factory, clock, currency, price)
+        _fund(session_factory, user_id, amount=balance, currency=currency)
+        other_currency = "NGN" if currency == "USD" else "USD"
+        _fund(session_factory, user_id, amount="12.00", currency=other_currency)
+        facts = {"destination": "+2348031234567", "currency": currency}
 
         def quote(seconds):
             response = client.get(
@@ -701,7 +728,7 @@ class TestBrowserWalletJourney:
 
         assert quote(600)["fundable"] is False
         assert quote(180)["fundable"] is True
-        assert Decimal(quote(180)["max_charge_amount"]) == Decimal("90")
+        assert Decimal(quote(180)["max_charge_amount"]) == Decimal(balance)
         device = {"device_id": "web-01"}
         assert client.post("/v1/calls/client-session", json=device).status_code == 200
         payload = {
@@ -716,7 +743,7 @@ class TestBrowserWalletJourney:
         retry = client.post("/v1/calls/authorize", json=payload)
         assert retry.json()["attempt_id"] == key
         assert Decimal(quote(60)["available_amount"]) == 0
-        balance_path = "/v1/calls?balance_currency=NGN"
+        balance_path = f"/v1/calls?balance_currency={currency}"
         assert (
             client.get(balance_path).json()["personal_balance"]["available_amount"]
             == "0.00"
@@ -751,14 +778,15 @@ class TestBrowserWalletJourney:
         ringing = client.get(path).json()
         assert ringing["state"] == "ringing"
         assert ringing["answered_at"] is None
-        deliver("call.answered", "dest-1", 6, repeat=True)
+        deliver("call.answered", "dest-1", ringing_seconds, repeat=True)
         connected = client.get(path).json()
         assert connected["state"] == "answered"
         assert datetime.fromisoformat(connected["answered_at"]) == clock()
-        deliver("call.hangup", "dest-1", 61)
+        deliver("call.hangup", "dest-1", talk_seconds)
         deliver("call.hangup", "web-leg", 1, repeat=True)
         receipt = client.get(path).json()["charge"]
-        assert Decimal(receipt["amount"]) == Decimal("60.00")
+        assert Decimal(receipt["amount"]) == Decimal(charge)
+        assert receipt["currency"] == currency
         assert receipt["is_final"] is False
         assert Decimal(quote(60)["available_amount"]) == 0
         charging = calling_api.state.call_charging_service
@@ -780,9 +808,14 @@ class TestBrowserWalletJourney:
         history = response.json()["attempts"]
         assert len(history) == 1
         assert history[0]["charge"]["is_final"] is True
-        assert Decimal(history[0]["charge"]["amount"]) == Decimal("60.00")
-        assert Decimal(quote(60)["available_amount"]) == Decimal("30.00")
+        assert Decimal(history[0]["charge"]["amount"]) == Decimal(charge)
+        assert Decimal(quote(60)["available_amount"]) == Decimal(remaining)
         assert (
             client.get(balance_path).json()["personal_balance"]["available_amount"]
-            == "30.00"
+            == remaining
         )
+        other = client.get(f"/v1/calls?balance_currency={other_currency}")
+        assert other.json()["personal_balance"] == {
+            "currency": other_currency,
+            "available_amount": "12.00",
+        }

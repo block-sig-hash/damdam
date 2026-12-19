@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/test-utils";
 import CallsPage from "./page";
 import type { AttemptView, EligibilityView } from "@/lib/callingClient";
 
@@ -46,7 +46,7 @@ const ELIGIBILITY: EligibilityView = {
   destination_country: "GB",
   destination_kind: "fixed",
   identity_e164: "+2348000000001",
-  currency: "NGN",
+  currency: "USD",
   max_seconds: 30,
   max_charge_amount: "60.00",
   rate_per_minute_amount: "120.00",
@@ -374,9 +374,9 @@ it("starts at 30 seconds and quotes that limit before confirmation", async () =>
   });
   await screen.findByTestId("calls-rate");
   expect(getEligibility).toHaveBeenLastCalledWith({
-    destination: ELIGIBILITY.destination_e164, currency: "NGN", requestedSeconds: 30,
+    destination: ELIGIBILITY.destination_e164, currency: "USD", requestedSeconds: 30,
   });
-  expect(screen.getByTestId("calls-preview")).toHaveTextContent("60.00 NGN for 30 seconds");
+  expect(screen.getByTestId("calls-preview")).toHaveTextContent("60.00 USD for 30 seconds");
   expect(authorizeCall).not.toHaveBeenCalled();
 });
 
@@ -403,16 +403,16 @@ it("refreshes the maximum and available funds for a shorter call", async () => {
     target: { value: ELIGIBILITY.destination_e164 },
   });
   await screen.findByTestId("calls-rate");
-  expect(screen.getByTestId("calls-preview")).toHaveTextContent("1200.00 NGN for 10 min");
+  expect(screen.getByTestId("calls-preview")).toHaveTextContent("1200.00 USD for 10 min");
   getEligibility.mockResolvedValueOnce({
     ...ELIGIBILITY, max_seconds: 60, max_charge_amount: "120.00",
   });
   fireEvent.change(screen.getByTestId("calls-duration"), { target: {value:"60"} });
   await waitFor(() => expect(getEligibility).toHaveBeenLastCalledWith({
-    destination: ELIGIBILITY.destination_e164, currency: "NGN", requestedSeconds: 60,
+    destination: ELIGIBILITY.destination_e164, currency: "USD", requestedSeconds: 60,
   }));
   await waitFor(() =>
-    expect(screen.getByTestId("calls-preview").textContent).toContain("120.00 NGN"),
+    expect(screen.getByTestId("calls-preview").textContent).toContain("120.00 USD"),
   );
   expect(authorizeCall).not.toHaveBeenCalled();
 });
@@ -432,7 +432,7 @@ it("places a handset under the keys and requires confirmation before connecting"
   Object.assign(dialog, {showModal: open});
   fireEvent.click(call);
   expect(open).toHaveBeenCalledOnce();
-  expect(dialog.textContent).toContain("60.00 NGN for 30 seconds");
+  expect(dialog.textContent).toContain("60.00 USD for 30 seconds");
   expect(authorizeCall).not.toHaveBeenCalled();
 });
 
@@ -456,10 +456,10 @@ it("shows available personal credit before typing a number, without requesting a
   signInAsConsumer();
   listCalls.mockResolvedValueOnce({
     attempts: [],
-    personal_balance: {currency: "NGN", available_amount: "93.12"},
+    personal_balance: {currency: "USD", available_amount: "93.12"},
   });
   render(<CallsPage />);
-  expect(await screen.findByTestId("personal-available")).toHaveTextContent("93.12 NGN");
+  expect(await screen.findByTestId("personal-available")).toHaveTextContent("93.12 USD");
   expect(getEligibility).not.toHaveBeenCalled();
   expect(authorizeCall).not.toHaveBeenCalled();
   expect(screen.getByTestId("calls-personal")).toHaveTextContent("Top-ups are unavailable");
@@ -469,11 +469,82 @@ it("never treats an unavailable balance as zero and can refresh it", async () =>
   signInAsConsumer();
   listCalls.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
     attempts: [],
-    personal_balance: {currency: "NGN", available_amount: "0.00"},
+    personal_balance: {currency: "USD", available_amount: "0.00"},
   });
   render(<CallsPage />);
   await screen.findByText("Balance unavailable");
   expect(screen.queryByTestId("personal-available")).toBeNull();
   fireEvent.click(screen.getByRole("button", {name: "Refresh balance"}));
-  expect(await screen.findByTestId("personal-available")).toHaveTextContent("0.00 NGN");
+  expect(await screen.findByTestId("personal-available")).toHaveTextContent("0.00 USD");
+});
+
+describe("personal wallet currency", () => {
+  it("defaults to USD and previews fixed top-ups without charging or changing the balance", async () => {
+    signInAsConsumer();
+    listCalls.mockResolvedValue({attempts: [], personal_balance: {currency:"USD", available_amount:"3.50"}});
+    render(<CallsPage />);
+    await screen.findByTestId("personal-available");
+    expect(listCalls).toHaveBeenCalledWith(20, "USD");
+    fireEvent.click(screen.getByRole("button", {name: "Preview top-up"}));
+    for (const amount of [10,20,50,100]) {
+      fireEvent.click(screen.getByRole("radio", {name: "$"+amount}));
+      expect(screen.getByTestId("top-up-summary")).toHaveTextContent(amount+" USD");
+    }
+    expect(screen.getByTestId("personal-available")).toHaveTextContent("3.50 USD");
+    expect(authorizeCall).not.toHaveBeenCalled();
+    expect(listCalls).toHaveBeenCalledTimes(1);
+    expect(getEligibility).not.toHaveBeenCalled();
+  });
+
+  it("clears the old balance and quote and prices the same number in NGN", async () => {
+    signInAsConsumer();
+    listCalls.mockResolvedValueOnce({attempts: [], personal_balance: {currency:"USD", available_amount:"5.00"}});
+    render(<CallsPage />);
+    fireEvent.change(await screen.findByTestId("calls-destination"), {target:{value:ELIGIBILITY.destination_e164}});
+    await screen.findByTestId("calls-rate");
+    getEligibility.mockResolvedValueOnce({...ELIGIBILITY, currency:"NGN", available_amount:"50.00", fundable:false});
+    fireEvent.click(screen.getByRole("button", {name:"NGN"}));
+    expect(screen.queryByTestId("calls-rate")).toBeNull();
+    expect(screen.queryByTestId("personal-available")).toBeNull();
+    expect(screen.getByTestId("calls-place")).toBeDisabled();
+    expect(await screen.findByTestId("calls-rate")).toHaveTextContent("120.00 NGN");
+    expect(listCalls).toHaveBeenLastCalledWith(20,"NGN");
+    expect(getEligibility).toHaveBeenLastCalledWith({destination:ELIGIBILITY.destination_e164,currency:"NGN",requestedSeconds:30});
+    expect(screen.getByTestId("personal-available")).toHaveTextContent("50.00 NGN");
+    expect(screen.queryByRole("button",{name:"Preview top-up"})).toBeNull();
+  });
+
+  it("rejects both a balance and quote returned for the wrong currency", async () => {
+    signInAsConsumer();
+    listCalls.mockResolvedValue({attempts: [], personal_balance:{currency:"NGN",available_amount:"99.00"}});
+    getEligibility.mockResolvedValueOnce({...ELIGIBILITY, currency:"NGN"});
+    render(<CallsPage />);
+    fireEvent.change(await screen.findByTestId("calls-destination"), {target:{value:ELIGIBILITY.destination_e164}});
+    await screen.findByTestId("calls-preview-error");
+    expect(screen.queryByTestId("personal-available")).toBeNull();
+    expect(screen.getByTestId("calls-place")).toBeDisabled();
+  });
+});
+
+it("ignores late USD quotes and balance responses after switching to NGN", async () => {
+  signInAsConsumer();
+  let lateBalance!: (balance: Awaited<ReturnType<typeof client.listCalls>>) => void;
+  let lateQuote!: (quote: EligibilityView) => void;
+  listCalls.mockReturnValueOnce(new Promise(resolve => { lateBalance = resolve; }))
+    .mockResolvedValueOnce({attempts: [], personal_balance:{currency:"NGN",available_amount:"15.00"}});
+  getEligibility.mockReturnValueOnce(new Promise(resolve => {lateQuote = resolve;}))
+    .mockRejectedValueOnce(new Error("no rate"));
+  render(<CallsPage />);
+  fireEvent.change(await screen.findByTestId("calls-destination"), {target:{value:ELIGIBILITY.destination_e164}});
+  await waitFor(() => expect(getEligibility).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", {name:"NGN"}));
+  await screen.findByTestId("calls-preview-error");
+  await screen.findByTestId("personal-available");
+  await act(async () => {
+    lateQuote(ELIGIBILITY);
+    lateBalance({attempts: [], personal_balance:{currency:"USD",available_amount:"120.00"}});
+  });
+  expect(screen.getByTestId("personal-available")).toHaveTextContent("15.00 NGN");
+  expect(screen.queryByTestId("calls-rate")).toBeNull();
+  expect(screen.getByTestId("calls-place")).toBeDisabled();
 });
