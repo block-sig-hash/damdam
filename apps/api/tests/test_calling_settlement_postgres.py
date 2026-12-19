@@ -864,6 +864,42 @@ class TestCorrectionsMoveOnlyTheDifference:
 
 
 class TestSupplierCostIsADifferentNumber:
+    def test_fractional_carrier_costs_survive_replay_and_round_only_after_summing(
+        self, session, authorization, charging, ledger, clock
+    ):
+        _, credit, attempt = _ready_call(
+            session, authorization, charging, ledger, clock
+        )
+        before = ledger.balance(session, credit)
+
+        def record(component, amount):
+            return charging.record_supplier_cost(
+                session,
+                provider="telnyx",
+                provider_reference="one-supplier-leg",
+                component=component,
+                currency="USD",
+                amount=Decimal(amount),
+                billable_seconds=60,
+                attempt=attempt,
+            )
+
+        with pytest.raises(ChargingError) as exc:
+            record(SupplierCostComponent.VOICE_API, "0.0000001")
+        assert exc.value.code == "invalid_supplier_cost_precision"
+
+        sip = record(SupplierCostComponent.PSTN_TERMINATION, "0.1930")
+        control = record(SupplierCostComponent.VOICE_API, "0.0020")
+        session.expire_all()
+        assert sip.amount == Decimal("0.193")
+        assert control.amount == Decimal("0.002")
+        assert record(SupplierCostComponent.VOICE_API, "0.002").id == control.id
+        assert charging.supplier_cost_total(session, attempt, "USD") == Decimal("0.20")
+        assert ledger.balance(session, credit) == before
+        with pytest.raises(ChargingError) as exc:
+            record(SupplierCostComponent.VOICE_API, "0.003")
+        assert exc.value.code == "supplier_cost_idempotency_conflict"
+
     def test_supplier_cost_is_recorded_without_touching_the_customer_charge(
         self, session, authorization, charging, ledger, clock
     ):
