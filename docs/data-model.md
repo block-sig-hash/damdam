@@ -3921,3 +3921,25 @@ Each accepted tagged page view increments that total. The daily job keeps
 90 UTC days including today, matching `site_counts`. Categories come
 from the fixed lists in the Worker. No raw query, identifier or reference
 to the waitlist is stored. The product PostgreSQL schema is unchanged.
+
+## 6.63 Amendment — Personal calling credit at checkout (US-33, US-34)
+
+Migration `0045_calling_credit` adds nullable `payment_intents.calling_credit_user_id`
+referencing `users.id`. A non-null recipient requires a quote. The existing
+intent immutability trigger also protects this field. Ordinary and historical
+intents remain null. No existing purchase creates credit during upgrade.
+Downgrade refuses to drop the column once a recipient has been recorded.
+
+The server pins the authenticated personal payer at checkout. A verified
+capture debits settlement clearing and credits that user's service credit
+in the payment currency, in the same transaction as order and item completion.
+Duplicate confirmations keep the original journal event. The existing calling
+service recognizes revenue when usage settles. No supplier line is requested.
+
+A credit refund holds available funds under `credit-refund:{refund.id}` before
+the processor is called. Failure releases the hold, an unknown outcome keeps
+it, and success settles it back to clearing. Reconciliation compares individual
+credit movements to the expected payer, amount, direction, event and currency.
+Plan revenue is reconciled separately. The existing dispute adjustment and
+exception workflow still applies. A clawback policy for chargebacks remains
+open under D5.

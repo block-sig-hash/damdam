@@ -1630,6 +1630,22 @@ a caller cannot bypass the browse result.
 
 ### The quote is the idempotency key
 
+**Personal calling credit (server integration, disabled by default).** A
+server-configured `CALLING_CREDIT_PRODUCT_IDS` list can designate a dedicated
+internet voice product for a personal credit purchase. No request flag, price
+or wallet identifier selects the beneficiary. An eligible quote contains
+exactly one unit for its payer, a published internet voice offering, an
+internet rate, no eSIM requirement or line allowance, and a face value equal
+to the full charge with no separate fees or taxes. Invalid combinations
+fail before processor dispatch. This subset establishes no tax policy.
+The recipient is fixed at checkout and available funds change only on a
+verified, matching server-side capture. A browser redirect cannot add credit.
+
+The list is empty by default. Public plan discovery still requires a line
+allowance and does not advertise these credit products. This change adds no
+purchase UI or live payment adapter. D3–D5, approved products and provider
+confirmation handling remain prerequisites for paid customer use.
+
 `POST /v1/checkout` takes a `quote_id` and no `Idempotency-Key` header. A quote
 is issued once, server-priced, expiring, and redeemable exactly once by a
 conditional `UPDATE`, so "has this basket already been bought" is a question the

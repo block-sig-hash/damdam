@@ -29,9 +29,15 @@ from uuid import UUID
 from sqlmodel import Session, col, select
 
 from app.auth.models import User
-from app.catalog.models import Product
+from app.catalog.market import (
+    DeviceEligibilityRule,
+    ProviderOffering,
+    PublicationStatus,
+)
+from app.catalog.models import Product, ProductAllowance, ProductKind
 from app.catalog.quotes import Quote, QuoteItem, QuoteStatus
 from app.catalog.service import CatalogError, CatalogService
+from app.catalog.tariffs import OriginKind, TariffRate
 from app.money import round_money
 from app.orders.models import Order, OrderItem, PaymentState, ProvisioningState
 from app.payments.contract import (
@@ -80,7 +86,10 @@ class CheckoutService:
         catalog: CatalogService,
         router: PaymentRouter,
         clock: Callable[[], datetime] = utc_now,
+        *,
+        calling_credit_product_ids: frozenset[UUID] = frozenset(),
     ) -> None:
+        self.calling_credit_product_ids = calling_credit_product_ids
         self.catalog = catalog
         self.router = router
         self.clock = clock
@@ -132,6 +141,10 @@ class CheckoutService:
         quote = self.catalog.load_for_redemption(session, quote_id)
         self._assert_payer_may_redeem(session, quote, payer)
 
+        items = list(
+            session.exec(select(QuoteItem).where(QuoteItem.quote_id == quote.id)).all()
+        )
+        credit = self._is_personal_credit(session, quote, items, payer)
         try:
             self.catalog.redeem(session, quote_id)
         except CatalogError as exc:
@@ -150,9 +163,6 @@ class CheckoutService:
                 ) from exc
             return self._resume(session, racing, payer, method, adapter, require_live)
 
-        items = list(
-            session.exec(select(QuoteItem).where(QuoteItem.quote_id == quote.id)).all()
-        )
         order = self._create_order(session, quote, payer, items)
         merchant = self.router.route(
             session,
@@ -162,7 +172,12 @@ class CheckoutService:
             require_live=require_live,
         )
         intent = self.router.create_intent(
-            session, order, merchant, order.total_amount, quote_id=quote.id
+            session,
+            order,
+            merchant,
+            order.total_amount,
+            quote_id=quote.id,
+            calling_credit_user_id=payer.id if credit else None,
         )
         attempt = self.router.begin_attempt(session, intent, merchant, method)
         checkout = self._open_processor_session(
@@ -256,6 +271,61 @@ class CheckoutService:
         )
 
     # --- order construction -----------------------------------------------
+
+    def _is_personal_credit(
+        self, session: Session, quote: Quote, items: list[QuoteItem], payer: User
+    ) -> bool:
+        """Only dedicated, server-selected, face-value internet calling products."""
+        if not any(i.product_id in self.calling_credit_product_ids for i in items):
+            return False
+        item = items[0]
+        product = session.get(Product, item.product_id)
+        if (
+            len(items) != 1
+            or item.quantity != 1
+            or item.recipient_user_id != payer.id
+            or item.unit_currency != quote.currency
+            or item.unit_amount != quote.total_amount
+            or quote.tax_amount != 0
+            or quote.fee_amount != 0
+            or product is None
+            or not product.active
+            or product.kind is not ProductKind.VOICE
+            or item.tariff_id is None
+        ):
+            raise CheckoutError("invalid_calling_credit")
+        rule = session.exec(
+            select(DeviceEligibilityRule).where(
+                DeviceEligibilityRule.product_id == item.product_id
+            )
+        ).first()
+        offering = session.exec(
+            select(ProviderOffering).where(
+                ProviderOffering.product_id == item.product_id,
+                ProviderOffering.status == PublicationStatus.PUBLISHED,
+                col(ProviderOffering.supports_internet_voice).is_(True),
+            )
+        ).first()
+        allowance = session.exec(
+            select(ProductAllowance).where(
+                ProductAllowance.product_id == item.product_id
+            )
+        ).first()
+        internet_rate = session.exec(
+            select(TariffRate.id).where(
+                TariffRate.tariff_id == item.tariff_id,
+                TariffRate.origin_kind == OriginKind.INTERNET,
+            )
+        ).first()
+        if (
+            internet_rate is None
+            or rule is None
+            or rule.requires_esim
+            or offering is None
+            or allowance is not None
+        ):
+            raise CheckoutError("invalid_calling_credit")
+        return True
 
     def _create_order(
         self,

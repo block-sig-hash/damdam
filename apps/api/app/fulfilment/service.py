@@ -38,6 +38,7 @@ from app.fulfilment.models import (
     SupplierAttempt,
 )
 from app.orders.models import OrderItem, ProvisioningState
+from app.payments.contract import PaymentIntent
 
 
 class FulfilmentError(Exception):
@@ -326,6 +327,14 @@ class FulfilmentService:
         ).first()
         if current_item is None:
             raise FulfilmentError("order_item_not_found")
+
+        if session.exec(
+            select(PaymentIntent.id).where(
+                PaymentIntent.order_id == current_item.order_id,
+                col(PaymentIntent.calling_credit_user_id).is_not(None),
+            )
+        ).first() is not None:
+            raise FulfilmentError("calling_credit_has_no_supplier_line")
 
         live = session.exec(
             select(SupplierAttempt).where(
