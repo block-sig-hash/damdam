@@ -1,6 +1,8 @@
 "use client";
 
 import { OwnerAudio, ownerQuote } from "@/lib/calling/ownerAudio";
+import { InputCheck, InputMeter } from "./InputCheck";
+import { defaultMic } from "@/lib/calling/dialMicrophone";
 import styles from "./calls.module.css";
 import {PhonePad} from "@/components/PhonePad";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -255,6 +257,9 @@ function CallingArea({
   const [history, setHistory] = useState<AttemptView[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<CallSnapshot | null>(null);
+  const [micChoice, setMicChoice] = useState(defaultMic);
+  const [micChecking, setMicChecking] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const ownerAudio = useRef<OwnerAudio | null>(null);
   const [usingOwnerAudio, setUsingOwnerAudio] = useState(false);
   const callRef = useRef<BrowserCallSession | null>(null);
@@ -382,6 +387,7 @@ function CallingArea({
   // While a quote is visible, use the funds the server used to price it.
   const amount = eligibility?.currency === currency ? eligibility.available_amount : available;
   const callable =
+    !micChecking &&
     !live &&
     !pricing &&
     deviceId !== null &&
@@ -475,12 +481,24 @@ function CallingArea({
           </div>
           <p>{t("personal.body")} {!live && t("personal.topUps")}</p>
           {!live && currency === "USD" && <TopUpPreview />}
-          {!live && <a href="/audio-test.html">{t("personal.testAudio")}</a>}
+          {!live && <div className={styles.actions}>
+            <a href="#microphone" onClick={() => {
+              const panel = document.querySelector<HTMLDetailsElement>("#microphone");
+              if (panel) panel.open = true;
+            }}>{t("input.title")}</a>
+            <a href="/audio-test.html">{t("personal.testAudio")}</a>
+          </div>}
         </section>
 
         {live && snapshot ? (
           <section data-testid="calls-in-progress" aria-live="polite">
             <p data-testid="calls-phase">{t(`phase.${snapshot.phase}`)}</p>
+            {usingOwnerAudio && (
+              <>
+                {snapshot.phase === "preparing" && <p>{t("input.prompt")}</p>}
+                <InputMeter level={micLevel} />
+              </>
+            )}
             <p>{snapshot.destinationE164}</p>
             <p>
               {snapshot.identityE164
@@ -546,6 +564,7 @@ function CallingArea({
             <PhonePad value={destination} onChange={setDestination} disabled={!callable}
               onCall={() => confirmation.current?.showModal()} />
             <div className={styles.summary}>
+              <InputCheck choice={micChoice} onChoice={setMicChoice} onBusy={setMicChecking} />
               <label htmlFor="calls-duration">{t("preview.limit")}</label>
               <select
                 id="calls-duration"
@@ -637,7 +656,7 @@ function CallingArea({
                           setEligibility(null);
                           setRefreshKey(k => k + 1);
                         }
-                      });
+                      }, micChoice, setMicLevel);
                       ownerAudio.current = audio;
                       void audio.start();
                       return;

@@ -1,3 +1,4 @@
+import { defaultMic, DialMicrophone, micFailure, SpeechGate, type MicChoice } from "./dialMicrophone";
 import type { EligibilityView } from "../callingClient";
 import type { CallSnapshot } from "./session";
 
@@ -22,14 +23,14 @@ export async function ownerQuote(token: string, destination: string, currency: s
 
 export class OwnerAudio {
   private socket?: WebSocket;
-  private stream?: MediaStream;
-  private context?: AudioContext;
+  private microphone = new DialMicrophone();
   private finished = false;
   private deadline = 0;
   private state: CallSnapshot;
 
   constructor(private token: string, offer: EligibilityView,
-    private render: (state: CallSnapshot) => void) {
+    private render: (state: CallSnapshot) => void,
+    private choice: MicChoice = defaultMic, private onLevel?: (level: number) => void) {
     this.state = { phase: "preparing", attemptId: null, destinationE164: offer.destination_e164,
       identityE164: offer.identity_e164, currency: offer.currency, maxSeconds: offer.max_seconds,
       maxChargeAmount: offer.max_charge_amount, startedAt: null, answeredAt: null,
@@ -43,42 +44,49 @@ export class OwnerAudio {
 
   async start() {
     this.render(this.state);
-    this.deadline = window.setTimeout(() => this.stop("call_failed"), 45000);
+    const gate = new SpeechGate();
+    let frameCount = 0;
+    this.deadline = window.setTimeout(() => this.stop("microphone_unavailable"), 45000);
     try {
-      const ctx = this.context = new AudioContext({sampleRate: 8000});
-      await ctx.resume();
-      await ctx.audioWorklet.addModule("/owner-audio.js");
-      if (this.finished) return;
-      const stream = await navigator.mediaDevices.getUserMedia({audio: {
-        channelCount: 1, echoCancellation: true, noiseSuppression: true,
-      }});
-      if (this.finished) { stream.getTracks().forEach(t => t.stop()); return; }
-      this.stream = stream;
-      const mic = stream.getAudioTracks()[0];
-      if (!mic || mic.readyState !== "live" || ctx.state !== "running") throw Error();
-      mic.onended = () => this.stop("no_microphone");
-      const audio = new AudioWorkletNode(ctx, "owner-pcm", {outputChannelCount:[1]});
-      audio.onprocessorerror = () => this.stop("call_failed");
-      ctx.createMediaStreamSource(stream).connect(audio);
-      audio.connect(ctx.destination);
+      await this.microphone.open(this.choice, (frame, level) => {
+        if (this.finished) return;
+        if (++frameCount % 4 === 0) this.onLevel?.(level);
+        if (this.state.phase === "preparing" && this.microphone.active && gate.add(level)) {
+          window.clearTimeout(this.deadline);
+          this.connect();
+          return;
+        }
+        const ws = this.socket;
+        if (this.state.phase === "answered" && ws?.readyState === 1 &&
+            ws.bufferedAmount < 3200) ws.send(frame);
+      }, () => this.stop("microphone_unavailable"));
+      if (!this.finished && this.state.phase === "preparing") {
+        window.clearTimeout(this.deadline);
+        this.deadline = window.setTimeout(() => this.stop("microphone_silent"), 10000);
+      }
+    } catch (error) {
+      this.stop(micFailure(error));
+    }
+  }
+
+  private connect() {
+    try {
+      this.deadline = window.setTimeout(() => this.stop("call_failed"), 15000);
       const ws = this.socket = new WebSocket("wss://app.damdam.tel/v1/owner/audio");
       ws.binaryType = "arraybuffer";
       this.update({phase: "connecting"});
       ws.onopen = () => {
         if (this.finished) return;
+        if (!this.microphone.active) return this.stop("microphone_silent");
         window.clearTimeout(this.deadline);
         this.deadline = window.setTimeout(() => this.stop("call_failed"), 135000);
         ws.send(JSON.stringify({token: this.token, destination: this.state.destinationE164,
           amount: "0.50", seconds: 30, action: "dial"}));
       };
-      audio.port.onmessage = ({data}) => {
-        if (!this.finished && this.state.phase === "answered" && ws.readyState === 1 &&
-            ws.bufferedAmount < 3200) ws.send(data);
-      };
       ws.onmessage = ({data}) => {
         if (this.finished) return;
         if (data instanceof ArrayBuffer) {
-          if (this.state.phase === "answered") audio.port.postMessage(data, [data]);
+          if (this.state.phase === "answered") this.microphone.play(data);
           return;
         }
         try {
@@ -91,14 +99,13 @@ export class OwnerAudio {
         } catch { this.stop("call_failed"); }
       };
       ws.onclose = ws.onerror = () => this.stop("call_failed");
-    } catch (error) {
-      this.stop(error instanceof DOMException && error.name === "NotAllowedError"
-        ? "microphone_denied" : "call_failed");
+    } catch {
+      this.stop("call_failed");
     }
   }
 
   mute(muted: boolean) {
-    this.stream?.getAudioTracks().forEach(t => { t.enabled = !muted; });
+    this.microphone.mute(muted);
     this.update({muted});
   }
 
@@ -107,8 +114,8 @@ export class OwnerAudio {
     this.finished = true;
     window.clearTimeout(this.deadline);
     this.socket?.close();
-    this.stream?.getTracks().forEach(t => t.stop());
-    void this.context?.close().catch(() => undefined);
+    this.microphone.stop();
+    this.onLevel?.(0);
     this.update({phase: error ? "failed" : "ended", failureCode: error ?? null, attemptId: null});
   }
 }
