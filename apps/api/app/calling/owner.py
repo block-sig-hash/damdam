@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 
 from app.auth.models import User, UserStatus, utc_now
 from app.calling.margin import Cost, MarginGuard
-from app.calling.models import CallAttempt
+from app.calling.models import AttemptState, CallAttempt
 from app.calling.service import (
     CallAuthorizationError,
     CallAuthorizationService,
@@ -19,11 +19,18 @@ from app.calling.service import (
 from app.catalog.market import PublicationStatus
 from app.catalog.models import Product, ProductKind
 from app.catalog.tariffs import DestinationKind, OriginKind, Tariff, TariffRate
-from app.ledger.models import AccountKind, Direction, OwnerKind
+from app.ledger.models import (
+    AccountKind,
+    Direction,
+    OwnerKind,
+    Reservation,
+    ReservationState,
+)
 from app.ledger.service import LedgerService, Posting
 
 OWNER = "hello@damdam.tel"
 INTENT = "damdam-owner-audio-01"
+RETEST = "damdam-owner-audio-02"
 PRICE = Decimal("0.50")
 EVIDENCE = (
     "2026-12-19 NG private pilot, SIP cap 0.30 plus 0.01 control and media allowance"
@@ -38,9 +45,11 @@ class OwnerPilot:
         caller: str,
         expiry: datetime,
         *,
+        retest: bool = False,
         clock: Callable[[], datetime] = utc_now,
     ):
         self.owner, self.number, self.caller = owner, number, caller
+        self.intent = RETEST if retest else INTENT
         self.expiry, self.clock = expiry, clock
         self.ledger = LedgerService(clock=clock)
         self.authorization = CallAuthorizationService(
@@ -83,9 +92,36 @@ class OwnerPilot:
             {"key": INTENT},
         )
 
+    def _check_attempt(self, session: Session) -> None:
+        if (
+            session.exec(
+                select(CallAttempt).where(CallAttempt.idempotency_key == self.intent)
+            ).first()
+            is not None
+        ):
+            raise CallAuthorizationError("pilot_spent")
+        if self.intent == RETEST:
+            previous = session.exec(
+                select(CallAttempt)
+                .join(Reservation, Reservation.id == CallAttempt.reservation_id)  # type: ignore[arg-type]
+                .where(
+                    CallAttempt.idempotency_key == INTENT,
+                    CallAttempt.owner_user_id == self.owner,
+                    CallAttempt.e164_destination == self.number,
+                    CallAttempt.identity_e164 == self.caller,
+                    CallAttempt.state == AttemptState.COMPLETED,
+                    CallAttempt.currency == "USD",
+                    CallAttempt.max_charge_amount == PRICE,
+                    Reservation.state == ReservationState.SETTLED,
+                )
+            ).first()
+            if previous is None or not previous.grant_consumed_at:
+                raise CallAuthorizationError("pilot_unavailable")
+
     def prepare(self, session: Session, user: User) -> None:
         self.check(user, self.number)
         self._lock(session)
+        self._check_attempt(session)
         product = session.exec(select(Product).where(Product.sku == INTENT)).first()
         now = self.clock()
         if product is None:
@@ -129,7 +165,7 @@ class OwnerPilot:
         adjustment = self.ledger.account(session, "USD", AccountKind.ADJUSTMENT)
         self.ledger.post(
             session,
-            INTENT + ":noncash",
+            self.intent + ":noncash",
             [
                 Posting(adjustment, Direction.DEBIT, PRICE),
                 Posting(account, Direction.CREDIT, PRICE),
@@ -140,13 +176,7 @@ class OwnerPilot:
 
     def quote(self, session: Session, user: User, destination: str) -> CallPreview:
         self.check(user, destination)
-        if (
-            session.exec(
-                select(CallAttempt).where(CallAttempt.idempotency_key == INTENT)
-            ).first()
-            is not None
-        ):
-            raise CallAuthorizationError("pilot_spent")
+        self._check_attempt(session)
         view = self.authorization.preview(session, user, destination, currency="USD")
         if (
             view.max_seconds != 30
@@ -168,7 +198,7 @@ class OwnerPilot:
             self.number,
             currency="USD",
             identity_e164=self.caller,
-            idempotency_key=INTENT,
+            idempotency_key=self.intent,
         )
         tariff = session.get(Tariff, attempt.tariff_id)
         product = session.get(Product, tariff.product_id) if tariff else None

@@ -343,9 +343,7 @@ class TestN3SingleUseGrant:
         assert attempt.state is AttemptState.ACCEPTED
         assert attempt.grant_consumed_at is not None
 
-    def test_an_expired_grant_cannot_be_consumed(
-        self, session, service, ledger, clock
-    ):
+    def test_an_expired_grant_cannot_be_consumed(self, session, service, ledger, clock):
         user = _user(session)
         _fund(session, ledger, user)
         _tariff(session, clock)
@@ -665,9 +663,7 @@ class TestFunding:
 
 
 class TestRouteGate:
-    def test_start_refuses_while_the_route_is_disabled(
-        self, session, ledger, clock
-    ):
+    def test_start_refuses_while_the_route_is_disabled(self, session, ledger, clock):
         disabled = CallAuthorizationService(
             ledger,
             clock=clock,
@@ -683,9 +679,7 @@ class TestRouteGate:
             disabled.start(session, user, attempt.id)
         assert excinfo.value.code == "calling_route_disabled"
 
-    def test_stop_still_works_while_the_route_is_disabled(
-        self, session, ledger, clock
-    ):
+    def test_stop_still_works_while_the_route_is_disabled(self, session, ledger, clock):
         # Disabling new calling must not disable termination or financial
         # recovery. A deployment that switched the route off mid-call would
         # otherwise be unable to end the calls it had already started.
@@ -1366,3 +1360,56 @@ def test_owner_pilot_audio_needs_auth_and_answer(engine, session, monkeypatch):
                     time.sleep(0.02)
         assert len(sent) == 2
         assert sent[1].endswith("/leg/actions/hangup")
+
+
+def test_owner_pilot_retest_requires_prior_settlement_and_same_pair(session, clock):
+    from app.calling.owner import OwnerPilot
+
+    user = _user(session)
+    user.email = "hello@damdam.tel"
+    args = (
+        user.id,
+        "+2348031234567",
+        "+2348031234568",
+        clock() + timedelta(minutes=15),
+    )
+    first = OwnerPilot(*args, clock=clock)
+    retry = OwnerPilot(*args, clock=clock, retest=True)
+    with pytest.raises(CallAuthorizationError):
+        retry.prepare(session, user)
+    first.prepare(session, user)
+    previous = first.claim(session, user, first.number)
+    assert first.authorization.consume_grant(session, previous.id)
+    session.commit()
+    with pytest.raises(CallAuthorizationError):
+        retry.prepare(session, user)
+    first.authorization.advance(session, previous, AttemptState.COMPLETED)
+    session.commit()
+    with pytest.raises(CallAuthorizationError):
+        retry.prepare(session, user)
+    hold = session.get(Reservation, previous.reservation_id)
+    revenue = first.ledger.account(session, "USD", AccountKind.REVENUE)
+    first.ledger.settle(session, hold, Decimal("0.50"), "original-call", revenue)
+    session.commit()
+    for wrong in [
+        OwnerPilot(
+            user.id, "+2348031234569", first.caller, args[-1], clock=clock, retest=True
+        ),
+        OwnerPilot(
+            user.id, first.number, "+2348031234569", args[-1], clock=clock, retest=True
+        ),
+    ]:
+        with pytest.raises(CallAuthorizationError):
+            wrong.prepare(session, user)
+    for _ in range(2):
+        retry.prepare(session, user)
+        session.commit()
+    second = retry.claim(session, user, first.number)
+    session.commit()
+    assert second.id != previous.id
+    assert second.max_charge_amount == Decimal("0.50")
+    assert second.max_seconds == 30
+    for pilot in [first, retry]:
+        with pytest.raises(CallAuthorizationError):
+            pilot.claim(session, user, first.number)
+    assert len(session.exec(select(CallAttempt)).all()) == 2

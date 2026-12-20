@@ -300,6 +300,7 @@ def create() -> FastAPI:
             secret["number"],
             secret["caller"],
             datetime.fromisoformat(secret["expires"]),
+            retest=secret.get("retest") is True,
         )
         pilot.prepare(db, user)
         db.commit()
