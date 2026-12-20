@@ -182,9 +182,30 @@ class Relay:
             return
         await ws.accept()
         try:
-            first = await asyncio.wait_for(ws.receive_json(), 6)
-            if first.get("event") == "connected":
-                first = await asyncio.wait_for(ws.receive_json(), 6)
+            # Telnyx can connect the socket while the phone is still ringing.
+            # Wait for start across the pickup window. The signed answer is
+            # what starts the shorter media guard in watch().
+            async def receive_start() -> dict[str, Any]:
+                message: dict[str, Any] = await ws.receive_json()
+                if message.get("event") == "connected":
+                    message = await ws.receive_json()
+                return message
+
+            pending = asyncio.create_task(receive_start())
+            stopped = asyncio.create_task(self.done.wait())
+            try:
+                await asyncio.wait(
+                    {pending, stopped},
+                    timeout=90 + 6,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if self.done.is_set() or not pending.done():
+                    return
+                first = pending.result()
+            finally:
+                pending.cancel()
+                stopped.cancel()
+                await asyncio.gather(pending, stopped, return_exceptions=True)
             await asyncio.wait_for(self.ready.wait(), 12)
             if (
                 self.phone

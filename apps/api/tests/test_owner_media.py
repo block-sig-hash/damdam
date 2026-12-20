@@ -63,3 +63,68 @@ def test_media_requires_exact_carrier_session_and_format():
     assert not matches_start(start, "other", "session")
     assert not matches_start(start, "control", "other")
     assert not matches_start(start | {"media_format": {}}, "control", "session")
+
+
+def test_delayed_carrier_start_survives_ringing():
+    """Ringing can outlast the six-second post-answer media guard."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.calling.owner_relay import Relay
+
+    async def exercise():
+        pilot = OwnerPilot(
+            uuid4(),
+            "+2348031234567",
+            "+2348031234568",
+            utc_now() + timedelta(minutes=5),
+        )
+        dial = MediaDial(pilot, "123", "synthetic")
+        dial.sent, dial.session, dial.control = True, "session", "control"
+        api = SimpleNamespace(
+            state=SimpleNamespace(session_factory=None, call_charging_service=None)
+        )
+        relay = Relay(api, pilot, dial)
+        relay.ready.set()
+        messages = asyncio.Queue()
+        accepted = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def accept():
+            accepted.set()
+
+        async def close():
+            closed.set()
+
+        ws = SimpleNamespace(
+            headers={"host": "api.damdam.tel"},
+            query_params={"ticket": dial.ticket},
+            receive_json=messages.get,
+            accept=accept,
+            close=close,
+        )
+        task = asyncio.create_task(relay.carrier_audio(ws))
+        await asyncio.wait_for(accepted.wait(), timeout=1)
+        await messages.put({"event": "connected"})
+        await asyncio.sleep(7)
+        assert not closed.is_set()
+        assert not relay.speaking
+        await messages.put(
+            {
+                "event": "start",
+                "start": {
+                    "call_control_id": "control",
+                    "call_session_id": "session",
+                    "media_format": {
+                        "encoding": "PCMU",
+                        "sample_rate": 8000,
+                        "channels": 1,
+                    },
+                },
+            }
+        )
+        await messages.put({"event": "stop"})
+        await asyncio.wait_for(task, timeout=1)
+        assert relay.phone is ws and closed.is_set() and not relay.speaking
+
+    asyncio.run(exercise())
