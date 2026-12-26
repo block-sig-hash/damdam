@@ -1350,6 +1350,11 @@ def test_owner_pilot_audio_needs_auth_and_answer(engine, session, monkeypatch):
                 browser.send_bytes(sample)
                 media = phone.receive_json()
                 assert base64.b64decode(media["media"]["payload"]) == sample
+                assert browser.receive_json() == {"phase": "forwarded"}
+                mark = phone.receive_json()
+                assert mark["event"] == "mark"
+                phone.send_json(mark)
+                assert browser.receive_json() == {"phase": "acknowledged"}
                 phone.send_json(media)
                 assert browser.receive_bytes() == sample
                 phone.send_json({"event": "stop"})

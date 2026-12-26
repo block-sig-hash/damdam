@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DialMicrophone, pcmLevel, SpeechGate } from "./dialMicrophone";
+import { defaultMic, DialMicrophone, pcmLevel, SpeechGate } from "./dialMicrophone";
 import { OwnerAudio } from "./ownerAudio";
 
 const frame = (value: number) => new Uint8Array(160).fill(value).buffer;
@@ -59,7 +59,7 @@ describe("dialer microphone", () => {
     const sample = vi.fn();
     await mic.open({deviceId:"one", processing:false}, sample, vi.fn());
     expect(getUserMedia).toHaveBeenCalledWith({audio:expect.objectContaining({
-      deviceId:{exact:"one"}, echoCancellation:false, noiseSuppression:false,
+      deviceId:{exact:"one"}, echoCancellation:true, noiseSuppression:false,
     })});
     send(160);
     expect(sample).toHaveBeenCalledWith(frame(160), expect.any(Number));
@@ -130,4 +130,41 @@ it("releases a late permission grant if the microphone check was closed", async 
   await opening;
   expect(track.stop).toHaveBeenCalledOnce();
   expect(sockets).toHaveLength(0);
+});
+
+it("defaults to optional noise filtering off and lets headphones bypass echo processing", async () => {
+  expect(defaultMic.processing).toBe(false);
+  const {getUserMedia} = fakeInput();
+  const mic = new DialMicrophone();
+  await mic.open({...defaultMic, echo:false}, vi.fn(), vi.fn());
+  expect(getUserMedia).toHaveBeenCalledWith({audio:expect.objectContaining({
+    echoCancellation:false, noiseSuppression:false, autoGainControl:false,
+  })});
+  mic.stop();
+});
+
+it("shows uplink progress only after pickup and stops on a carrier media error", async () => {
+  vi.useFakeTimers();
+  const {send, sockets, track} = fakeInput();
+  const progress = vi.fn();
+  const render = vi.fn();
+  const call = new OwnerAudio("x", offer, render, defaultMic, undefined, progress);
+  await call.start();
+  for (let i=0;i<10;i++) send(160);
+  const ws = sockets[0];
+  ws.onopen?.(new Event("open"));
+  const receive = (phase:string) =>
+    ws.onmessage?.(new MessageEvent("message",{data:JSON.stringify({phase,elapsed:0})}));
+  receive("ringing");
+  receive("answered");
+  receive("forwarded");
+  expect(progress).toHaveBeenCalledWith("forwarded");
+  receive("acknowledged");
+  expect(progress).toHaveBeenCalledWith("acknowledged");
+  send(160);
+  expect(ws.send).toHaveBeenLastCalledWith(frame(160));
+  receive("media_error");
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(render).toHaveBeenLastCalledWith(expect.objectContaining({failureCode:"media_error"}));
+  expect(sockets).toHaveLength(1);
 });

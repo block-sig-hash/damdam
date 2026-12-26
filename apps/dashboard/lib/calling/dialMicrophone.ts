@@ -1,5 +1,5 @@
-export type MicChoice = {deviceId: string; processing: boolean};
-export const defaultMic: MicChoice = {deviceId: "", processing: true};
+export type MicChoice = {deviceId: string; processing: boolean; echo?: boolean};
+export const defaultMic: MicChoice = {deviceId: "", processing: false, echo: true};
 
 // Measure the actual G.711 frame leaving the worklet. A live MediaStreamTrack
 // alone cannot tell us whether the OS is delivering silence.
@@ -52,15 +52,15 @@ export class DialMicrophone {
   async open(choice: MicChoice, onFrame: (frame: ArrayBuffer, level: number) => void,
     onFailure: () => void) {
     try {
-      const ctx = this.ctx = new AudioContext({sampleRate: 8000});
+      const ctx = this.ctx = new AudioContext({sampleRate: 8000, latencyHint: "interactive"});
       await ctx.resume();
       if (this.stopped) return;
       await ctx.audioWorklet.addModule("/owner-audio.js");
       if (this.stopped) return;
       const stream = await navigator.mediaDevices.getUserMedia({audio: {
         ...(choice.deviceId ? {deviceId: {exact: choice.deviceId}} : {}),
-        channelCount: 1, echoCancellation: choice.processing,
-        noiseSuppression: choice.processing, autoGainControl: true,
+        channelCount: 1, echoCancellation: choice.echo ?? true,
+        noiseSuppression: choice.processing, autoGainControl: choice.processing,
       }});
       if (this.stopped) { stream.getTracks().forEach(t => t.stop()); return; }
       this.stream = stream;

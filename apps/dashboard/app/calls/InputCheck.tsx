@@ -137,6 +137,9 @@ export function InputCheck({choice, onChoice, onBusy}: {
             </option>)}
         </select>
       </label>
+      <label><input type="checkbox" checked={choice.echo ?? true} disabled={active}
+        onChange={event => change({...choice, echo:event.target.checked})} />
+        {t("echo")}</label>
       <label><input type="checkbox" checked={choice.processing} disabled={active}
         onChange={event => change({...choice, processing:event.target.checked})} />
         {t("processing")}</label>
