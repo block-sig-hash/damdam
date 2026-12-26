@@ -40,7 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.auth.models import User, utc_now
-from app.calling.charging import CallChargingService, EnforcementDecision
+from app.calling.charging import CallChargingService, ChargingError, EnforcementDecision
 from app.calling.contract import (
     LEG_STATE_RANK,
     CallingAdapter,
@@ -60,6 +60,7 @@ from app.calling.models import (
     CallingClientCredential,
     CallLeg,
     CallOperation,
+    CallSupplierCost,
     CredentialState,
     DeadlineKind,
     EventDisposition,
@@ -67,6 +68,7 @@ from app.calling.models import (
     OperationOutcome,
 )
 from app.calling.service import CallAuthorizationService
+from app.calling.telnyx_cost import cost_parts
 
 
 class CallLifecycleError(Exception):
@@ -188,7 +190,8 @@ class CallLifecycleService:
     ) -> None:
         """Drive the durable next command after an authenticated transition."""
         if (
-            record.disposition is not EventDisposition.APPLIED
+            event.event_type == "call.cost"
+            or record.disposition is not EventDisposition.APPLIED
             or record.attempt_id is None
             or record.leg_id is None
         ):
@@ -243,6 +246,53 @@ class CallLifecycleService:
             for peer in peers:
                 self.hangup(session, attempt, peer)
 
+    def _record_cost(
+        self, session: Session, record: CallEvent, attempt: CallAttempt,
+        leg: CallLeg, event: ProviderEvent,
+    ) -> CallEvent:
+        """Record a complete report or leave all of it for human review."""
+        if (
+            self.charging is None
+            or leg.provider != record.provider
+            or not leg.provider_call_leg_id
+            or len(leg.provider_call_leg_id) > 190
+            or leg.provider_call_leg_id != event.leg.leg_id
+            or not leg.provider_call_session_id
+            or leg.provider_call_session_id != event.leg.session_id
+        ):
+            return self._dispose(
+                session, record, EventDisposition.QUARANTINED,
+                "missing matching supplier cost identifiers or charging service",
+            )
+        # _resolve holds the attempt and leg locks. The provider can reissue a
+        # report under another event id. Never append to a changed or manually
+        # reconciled set of components.
+        reference = f"call.cost:{leg.provider_call_leg_id}"
+        try:
+            parts = cost_parts(event.raw)
+            existing = session.exec(
+                select(CallSupplierCost).where(CallSupplierCost.leg_id == leg.id)
+            ).all()
+            if existing and (
+                any(row.provider_reference != reference for row in existing)
+                or {row.component for row in existing} != set(parts)
+            ):
+                raise ValueError
+            with session.begin_nested():
+                for component, (amount, seconds) in parts.items():
+                    self.charging.record_supplier_cost(
+                        session, provider=record.provider, provider_reference=reference,
+                        component=component, currency="USD", amount=amount,
+                        attempt=attempt, leg=leg, billable_seconds=seconds,
+                        occurred_at=event.occurred_at,
+                    )
+        except (ValueError, ChargingError):
+            return self._dispose(
+                session, record, EventDisposition.QUARANTINED,
+                "invalid, unsupported or conflicting supplier cost report",
+            )
+        return self._dispose(session, record, EventDisposition.APPLIED, None)
+
     def _apply(
         self, session: Session, record: CallEvent, event: ProviderEvent
     ) -> CallEvent:
@@ -264,6 +314,14 @@ class CallLifecycleService:
             return self._dispose(
                 session, record, EventDisposition.QUARANTINED, quarantine
             )
+
+        if record.provider == "telnyx" and event.event_type == "call.cost":
+            if leg is None:
+                return self._dispose(
+                    session, record, EventDisposition.UNMATCHED, "cost precedes leg"
+                )
+            record.leg_id = leg.id
+            return self._record_cost(session, record, attempt, leg, event)
 
         target = _EVENT_LEG_STATE.get(event.event_type)
         if target is None:
