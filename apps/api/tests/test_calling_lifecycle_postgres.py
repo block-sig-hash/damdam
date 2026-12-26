@@ -1057,3 +1057,99 @@ def test_browser_media_alone_cannot_start_talk_time(
         clock.advance(seconds=1)
     assert attempt.answered_at is None
     assert attempt.state is AttemptState.FAILED
+
+
+def test_cost_webhook_separate_from_call_transitions(
+    session, adapter, authorization, clock
+):
+    from dataclasses import replace
+
+    from app.calling.models import CallSupplierCost
+
+    adapter.name = "telnyx"
+    charging = CallChargingService(authorization.ledger, clock=clock)
+    lifecycle = CallLifecycleService(
+        adapter, authorization, clock=clock, charging=charging
+    )
+    _, attempt = _attempt(session, authorization, clock)
+    credential = session.get(CallingClientCredential, attempt.client_credential_id)
+    credential.provider = adapter.name
+    session.add(credential)
+    session.commit()
+    adapter.parsed = _event(attempt, "call.initiated")
+    assert lifecycle.ingest(session, b"{}", {}).disposition is EventDisposition.APPLIED
+    adapter.parsed = _event(attempt, "call.answered", control_id="dest-1")
+    assert lifecycle.ingest(session, b"{}", {}).disposition is EventDisposition.APPLIED
+    session.commit()
+    state = attempt.state
+    before = (len(adapter.created), len(adapter.bridged), len(adapter.hangups))
+    parts = [
+        {
+            "call_part": "sip-trunking",
+            "currency": "USD",
+            "cost": "0.193",
+            "billed_duration_secs": 60,
+        },
+        {
+            "call_part": "call-control",
+            "currency": "USD",
+            "cost": "0.002",
+            "billed_duration_secs": 60,
+        },
+    ]
+
+    def receive(event_id, **changes):
+        raw = {
+            "status": "success",
+            "cost_parts": parts,
+            "total_cost": "0.195",
+            "billed_duration_secs": 60,
+        } | changes
+        adapter.parsed = replace(
+            _event(attempt, "call.cost", control_id="dest-1", event_id=event_id),
+            raw={"data": {"payload": raw}},
+        )
+        record = lifecycle.ingest(session, b"{}", {})
+        session.commit()
+        return record.disposition
+
+    for i, changes in enumerate(
+        [
+            {"status": "error"},
+        {"billed_duration_secs": 59},
+        {"cost_parts": [parts[0], parts[0]], "total_cost": "0.386"},
+            {"total_cost": "0.20"},
+            {"cost_parts": [parts[0], parts[1] | {"currency": "NGN"}]},
+            {"cost_parts": [parts[0], parts[1] | {"call_part": "new-fee"}]},
+            {"cost_parts": [parts[0], parts[1] | {"cost": "NaN"}]},
+            {"cost_parts": [parts[0], parts[1] | {"billed_duration_secs": True}]},
+        ]
+    ):
+        assert receive(f"bad-{i}", **changes) is EventDisposition.QUARANTINED
+        assert not session.exec(select(CallSupplierCost)).all()
+    assert receive("one") is EventDisposition.APPLIED
+    assert receive("one") is EventDisposition.DUPLICATE
+    assert receive("two") is EventDisposition.APPLIED
+    assert (
+        receive(
+            "changed",
+            cost_parts=[parts[0], parts[1] | {"cost": "0.005"}],
+            total_cost="0.198",
+        )
+        is EventDisposition.QUARANTINED
+    )
+    rows = session.exec(select(CallSupplierCost)).all()
+    assert sorted(r.amount for r in rows) == [Decimal("0.002"), Decimal("0.193")]
+    assert all(
+        r.billable_seconds == 60 and r.attempt_id == attempt.id and r.currency == "USD"
+        for r in rows
+    )
+    assert (len(adapter.created), len(adapter.bridged), len(adapter.hangups)) == before
+    assert attempt.state == state
+    assert charging.charge_for_attempt(session, attempt) is None
+
+    # A correction that drops an existing component cannot silently replace it.
+    partial = receive("partial", cost_parts=[parts[0]], total_cost="0.193")
+    assert partial is EventDisposition.QUARANTINED
+    assert charging.supplier_cost_total(session, attempt, "USD") == Decimal("0.20")
+    assert len(session.exec(select(CallSupplierCost)).all()) == 2
