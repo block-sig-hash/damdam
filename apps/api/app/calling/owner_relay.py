@@ -30,6 +30,16 @@ from app.db import SessionFactory
 ORIGIN = "https://app.damdam.tel"
 
 
+def audible(frame: bytes) -> bool:
+    # Same mu-law decoding and -50 dBFS threshold as the dialer input meter.
+    energy = 0
+    for byte in frame:
+        x = ~byte
+        magnitude = ((132 + ((x & 15) << 3)) << ((x >> 4) & 7)) - 132
+        energy += magnitude * magnitude
+    return energy >= len(frame) * (0.0032 * 32768) ** 2
+
+
 class Relay:
     def __init__(self, api: FastAPI, pilot: OwnerPilot, dial: MediaDial):
         self.api, self.pilot, self.dial = api, pilot, dial
@@ -41,6 +51,8 @@ class Relay:
         self.phone: WebSocket | None = None
         self.browser: WebSocket | None = None
         self.speaking = False
+        self.uplink_mark: str | None = None
+        self.acknowledged = False
         self.ready = asyncio.Event()
         self.done = asyncio.Event()
 
@@ -113,6 +125,14 @@ class Relay:
                         "media": {"payload": base64.b64encode(data).decode("ascii")},
                     }
                 )
+                # One marker per call, following audible PCMU rather than muted
+                # frames. A returned mark acknowledges stream progress only.
+                if self.uplink_mark is None and audible(data):
+                    self.uplink_mark = secrets.token_hex(8)
+                    await ws.send_json({"phase": "forwarded"})
+                    await self.phone.send_json(
+                        {"event": "mark", "mark": {"name": self.uplink_mark}}
+                    )
 
     async def browser_audio(self, ws: WebSocket) -> None:
         if (
@@ -219,6 +239,19 @@ class Relay:
             self.phone = ws
             while not self.done.is_set():
                 msg = await ws.receive_json()
+                if msg.get("event") == "error":
+                    if self.browser:
+                        await self.browser.send_json({"phase": "media_error"})
+                    break
+                if (
+                    msg.get("event") == "mark"
+                    and self.uplink_mark is not None
+                    and not self.acknowledged
+                    and msg.get("mark", {}).get("name") == self.uplink_mark
+                    and self.browser
+                ):
+                    self.acknowledged = True
+                    await self.browser.send_json({"phase": "acknowledged"})
                 if msg.get("event") == "stop":
                     break
                 if msg.get("event") == "media" and self.speaking and self.browser:

@@ -1,6 +1,6 @@
 "use client";
 
-import { OwnerAudio, ownerQuote } from "@/lib/calling/ownerAudio";
+import { OwnerAudio, ownerQuote, type Uplink } from "@/lib/calling/ownerAudio";
 import { InputCheck, InputMeter } from "./InputCheck";
 import { defaultMic } from "@/lib/calling/dialMicrophone";
 import styles from "./calls.module.css";
@@ -259,6 +259,7 @@ function CallingArea({
   const [snapshot, setSnapshot] = useState<CallSnapshot | null>(null);
   const [micChoice, setMicChoice] = useState(defaultMic);
   const [micChecking, setMicChecking] = useState(false);
+  const [uplink, setUplink] = useState<Uplink>("pending");
   const [micLevel, setMicLevel] = useState(0);
   const ownerAudio = useRef<OwnerAudio | null>(null);
   const [usingOwnerAudio, setUsingOwnerAudio] = useState(false);
@@ -497,6 +498,7 @@ function CallingArea({
               <>
                 {snapshot.phase === "preparing" && <p>{t("input.prompt")}</p>}
                 <InputMeter level={micLevel} />
+                {snapshot.phase === "answered" && <p>{t(`input.${uplink}`)}</p>}
               </>
             )}
             <p>{snapshot.destinationE164}</p>
@@ -647,6 +649,7 @@ function CallingArea({
                     confirmation.current?.close();
                     if (eligibility.transport === "owner-media") {
                       if (ownerAudio.current) return;
+                      setUplink("pending");
                       setUsingOwnerAudio(true);
                       const audio = new OwnerAudio(session.accessToken, eligibility, next => {
                         setSnapshot(next);
@@ -656,7 +659,7 @@ function CallingArea({
                           setEligibility(null);
                           setRefreshKey(k => k + 1);
                         }
-                      }, micChoice, setMicLevel);
+                      }, micChoice, setMicLevel, setUplink);
                       ownerAudio.current = audio;
                       void audio.start();
                       return;

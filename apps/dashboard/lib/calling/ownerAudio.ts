@@ -21,6 +21,8 @@ export async function ownerQuote(token: string, destination: string, currency: s
   return data;
 }
 
+export type Uplink = "pending" | "forwarded" | "acknowledged";
+
 export class OwnerAudio {
   private socket?: WebSocket;
   private microphone = new DialMicrophone();
@@ -30,7 +32,8 @@ export class OwnerAudio {
 
   constructor(private token: string, offer: EligibilityView,
     private render: (state: CallSnapshot) => void,
-    private choice: MicChoice = defaultMic, private onLevel?: (level: number) => void) {
+    private choice: MicChoice = defaultMic, private onLevel?: (level: number) => void,
+    private onUplink?: (stage: Uplink) => void) {
     this.state = { phase: "preparing", attemptId: null, destinationE164: offer.destination_e164,
       identityE164: offer.identity_e164, currency: offer.currency, maxSeconds: offer.max_seconds,
       maxChargeAmount: offer.max_charge_amount, startedAt: null, answeredAt: null,
@@ -58,7 +61,7 @@ export class OwnerAudio {
         }
         const ws = this.socket;
         if (this.state.phase === "answered" && ws?.readyState === 1 &&
-            ws.bufferedAmount < 3200) ws.send(frame);
+            ws.bufferedAmount < 800) ws.send(frame);
       }, () => this.stop("microphone_unavailable"));
       if (!this.finished && this.state.phase === "preparing") {
         window.clearTimeout(this.deadline);
@@ -95,6 +98,11 @@ export class OwnerAudio {
             this.update({phase: "ringing", attemptId: msg.id, startedAt: Date.now()});
           } else if (msg.phase === "answered" && Number.isFinite(msg.elapsed)) {
             this.update({phase: "answered", answeredAt: Date.now() - msg.elapsed});
+          } else if (msg.phase === "media_error") {
+            this.stop("media_error");
+          } else if (this.state.phase === "answered" &&
+              (msg.phase === "forwarded" || msg.phase === "acknowledged")) {
+            this.onUplink?.(msg.phase);
           } else this.stop(msg.phase === "ended" ? undefined : "call_failed");
         } catch { this.stop("call_failed"); }
       };
